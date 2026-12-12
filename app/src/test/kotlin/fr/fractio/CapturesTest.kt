@@ -2,10 +2,9 @@ package fr.fractio
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
@@ -37,7 +36,7 @@ import java.io.File
 class CapturesTest {
 
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val appli: FractioAppli = ApplicationProvider.getApplicationContext()
 
@@ -68,7 +67,10 @@ class CapturesTest {
         compose.waitForIdle()
         Thread.sleep(300)
         compose.waitForIdle()
-        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        // Rendu logiciel de la fenêtre entière.
+        val vue = compose.activity.window.decorView
+        val image = Bitmap.createBitmap(vue.width, vue.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { vue.draw(Canvas(image)) }
         val dossier = File("build/captures").apply { mkdirs() }
         File(dossier, "$nom.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
