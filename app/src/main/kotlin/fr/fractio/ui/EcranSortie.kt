@@ -28,7 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,11 +68,14 @@ fun EcranSortie(vue: SortieEnDirect.Vue, onFermer: () -> Unit) {
         if (vue is SortieEnDirect.Vue.Finie) onFermer() else activite?.moveTaskToBack(true)
     }
 
-    when (vue) {
-        is SortieEnDirect.Vue.Aucune -> Unit
-        is SortieEnDirect.Vue.Preparation -> Preparation(vue.nomSeance) { SortieService.arreter(context) }
-        is SortieEnDirect.Vue.EnCours -> EnCours(vue) { SortieService.arreter(context) }
-        is SortieEnDirect.Vue.Finie -> Finie(vue, onFermer)
+    // Tout le texte à l'encre sumi, quel que soit le fond.
+    CompositionLocalProvider(LocalContentColor provides Washi.sumi) {
+        when (vue) {
+            is SortieEnDirect.Vue.Aucune -> Unit
+            is SortieEnDirect.Vue.Preparation -> Preparation(vue.nomSeance) { SortieService.arreter(context) }
+            is SortieEnDirect.Vue.EnCours -> EnCours(vue) { SortieService.arreter(context) }
+            is SortieEnDirect.Vue.Finie -> Finie(vue, onFermer)
+        }
     }
 }
 
@@ -270,7 +275,7 @@ private fun Finie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
         Seigaiha(
             Modifier.fillMaxWidth().height(180.dp).align(Alignment.BottomCenter),
             fond = Washi.papier,
-            trait = Washi.trait,
+            trait = Washi.trait.copy(alpha = 0.45f),
             rayon = 28.dp,
         )
         Column(

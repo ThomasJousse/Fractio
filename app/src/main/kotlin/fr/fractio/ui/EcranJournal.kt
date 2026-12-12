@@ -128,7 +128,7 @@ private fun LigneJournal(sortie: Sortie, onSupprimer: () -> Unit, modifier: Modi
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             // Petite page de calendrier
             Surface(shape = MaterialTheme.shapes.medium, color = pale, modifier = Modifier.width(58.dp)) {
                 Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -159,7 +159,12 @@ private fun LigneJournal(sortie: Sortie, onSupprimer: () -> Unit, modifier: Modi
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(Duree.chrono(sortie.dureeSecondes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                Text(
+                    Duree.chrono(sortie.dureeSecondes),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(end = 10.dp, start = 8.dp),
+                )
                 IconButton(onClick = onSupprimer) {
                     Icon(Icons.Default.Delete, contentDescription = "Supprimer la ligne", tint = MaterialTheme.colorScheme.outline)
                 }

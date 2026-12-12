@@ -110,6 +110,7 @@ fun Bandeau(titre: String, sousTitre: String?, fond: Color, modifier: Modifier =
         modifier = modifier,
         shape = RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp),
         color = fond,
+        contentColor = Washi.sumi,
     ) {
         Box {
             Seigaiha(
