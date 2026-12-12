@@ -22,7 +22,7 @@ class InterfaceTest {
 
     private fun attendreTexte(texte: String, sousChaine: Boolean = false) {
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText(texte, substring = sousChaine).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText(texte, substring = sousChaine, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -32,26 +32,26 @@ class InterfaceTest {
         // sans voix française) l'avertissement sur la voix. On les ferme tous les deux.
         attendreTexte("Plus tard")
         repeat(20) {
-            val dialogues = compose.onAllNodesWithText("Plus tard").fetchSemanticsNodes()
-            if (dialogues.isNotEmpty()) compose.onAllNodesWithText("Plus tard")[0].performClick()
+            val dialogues = compose.onAllNodesWithText("Plus tard", useUnmergedTree = true).fetchSemanticsNodes()
+            if (dialogues.isNotEmpty()) compose.onAllNodesWithText("Plus tard", useUnmergedTree = true)[0].performClick()
             compose.mainClock.advanceTimeBy(500)
             compose.waitForIdle()
         }
 
         attendreTexte("Aucune séance", sousChaine = true)
-        compose.onNodeWithText("Nouvelle séance").performClick()
+        compose.onNodeWithText("Nouvelle séance", useUnmergedTree = true).performClick()
 
         attendreTexte("Nom de la séance")
         // Séance neuve : 10 min de footing + 5 min de marche.
         attendreTexte("15:00")
 
         // « + Bloc » de la partie Corps (le 2e des trois boutons Bloc)
-        val boutonBloc = compose.onAllNodesWithText("Bloc")[1]
+        val boutonBloc = compose.onAllNodesWithText("Bloc", useUnmergedTree = true)[1]
         boutonBloc.performScrollTo()
         boutonBloc.performClick()
         attendreTexte("6 ×")
         attendreTexte("27:00")
-        compose.onNodeWithText("27:00").assertIsDisplayed()
+        compose.onNodeWithText("27:00", useUnmergedTree = true).assertIsDisplayed()
 
         compose.onNodeWithContentDescriptionRetour()
         attendreTexte("27 min · 14 étapes")
