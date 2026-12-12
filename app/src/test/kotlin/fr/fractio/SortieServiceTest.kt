@@ -105,7 +105,7 @@ class SortieServiceTest {
         avancer(((restantAvantDepart / 1000).toInt() + 7))
 
         SortieService.arreter(appli)
-        service.withIntent(shadowOf(appli).nextStartedService).startCommand(0, 2)
+        service.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
         val sorties = attendreJournal()
         assertEquals(1, sorties.size)
         assertFalse(sorties[0].terminee)
