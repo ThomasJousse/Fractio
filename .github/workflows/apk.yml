@@ -34,6 +34,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Robolectric télécharge Android à la volée : on le garde en cache (Maven Central limite les accès).
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.14.1-sdk34
+
       - name: Clé de signature
         env:
           KEYSTORE_B64: ${{ secrets.FRACTIO_KEYSTORE_B64 }}
