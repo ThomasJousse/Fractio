@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -70,6 +71,11 @@ private fun AppFractio() {
     val sortie by SortieEnDirect.vue.collectAsStateWithLifecycle()
     var onglet by rememberSaveable { mutableStateOf(Onglet.SEANCES) }
     var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
+    var ouvertures by rememberSaveable { mutableIntStateOf(0) }
+    val ouvrirSeance: (String) -> Unit = { id ->
+        ouvertures++
+        seanceOuverte = id
+    }
 
     // Démarrer : on demande d'abord les autorisations utiles, puis on lance quoi qu'il arrive.
     var aDemarrer by remember { mutableStateOf<Seance?>(null) }
@@ -147,6 +153,7 @@ private fun AppFractio() {
     seanceOuverte?.let { id ->
         EcranEditeur(
             seanceId = id,
+            ouverture = ouvertures,
             onRetour = { seanceOuverte = null },
             onDemarrer = demarrer,
         )
@@ -181,7 +188,7 @@ private fun AppFractio() {
     ) { marges ->
         val m = Modifier.padding(marges)
         when (onglet) {
-            Onglet.SEANCES -> EcranSeances(onOuvrir = { seanceOuverte = it }, onDemarrer = demarrer, modifier = m)
+            Onglet.SEANCES -> EcranSeances(onOuvrir = ouvrirSeance, onDemarrer = demarrer, modifier = m)
             Onglet.JOURNAL -> EcranJournal(m)
             Onglet.REGLAGES -> EcranReglages(m)
         }

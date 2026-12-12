@@ -89,29 +89,44 @@ class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : View
         }
     }
 
-    private fun enregistrer() {
-        val s = _seance.value ?: return
-        if (!modifiee) return
+    private var dernierEnregistrement: Job? = null
+
+    private fun propre(s: Seance) = if (s.nom.isBlank()) s.copy(nom = "Sans nom") else s.copy(nom = s.nom.trim())
+
+    /**
+     * Enregistre la séance si elle a changé. Hors du ViewModel, pour aller au bout même si
+     * l'écran se ferme, et à la suite du précédent enregistrement pour garder l'ordre.
+     */
+    private fun enregistrer(): Job? {
+        enregistrement?.cancel()
+        val s = _seance.value ?: return dernierEnregistrement
+        if (!modifiee) return dernierEnregistrement
         modifiee = false
-        val propre = if (s.nom.isBlank()) s.copy(nom = "Sans nom") else s.copy(nom = s.nom.trim())
-        // Hors du ViewModel : l'enregistrement va au bout même si l'écran se ferme.
-        appli.scopeAppli.launch { appli.depot.enregistrer(propre) }
+        val precedent = dernierEnregistrement
+        val copie = propre(s)
+        return appli.scopeAppli.launch {
+            precedent?.join()
+            appli.depot.enregistrer(copie)
+        }.also { dernierEnregistrement = it }
+    }
+
+    /** À la sortie de l'éditeur : enregistrement immédiat. */
+    fun quitter() {
+        enregistrer()
     }
 
     /** Enregistre tout de suite, puis lance [suite] avec la séance enregistrée. */
     fun enregistrerPuis(suite: (Seance) -> Unit) {
-        enregistrement?.cancel()
         val s = _seance.value ?: return
-        val propre = if (s.nom.isBlank()) s.copy(nom = "Sans nom") else s.copy(nom = s.nom.trim())
-        modifiee = false
+        modifiee = true
+        val job = enregistrer()
         viewModelScope.launch {
-            appli.depot.enregistrer(propre)
-            suite(propre)
+            job?.join()
+            suite(propre(s))
         }
     }
 
     override fun onCleared() {
-        enregistrement?.cancel()
         enregistrer()
     }
 
@@ -183,21 +198,27 @@ private fun <T> List<T>.deplacer(de: Int, vers: Int): List<T> {
 @Composable
 fun EcranEditeur(
     seanceId: String,
+    ouverture: Int,
     onRetour: () -> Unit,
     onDemarrer: (Seance) -> Unit,
 ) {
     val appli = LocalContext.current.appli
-    val vm: EditeurViewModel = viewModel(key = "editeur-$seanceId") { EditeurViewModel(appli, seanceId) }
+    // Une clé par ouverture : rouvrir l'éditeur relit toujours la séance enregistrée.
+    val vm: EditeurViewModel = viewModel(key = "editeur-$seanceId-$ouverture") { EditeurViewModel(appli, seanceId) }
     val seance by vm.seance.collectAsStateWithLifecycle()
+    val retour = {
+        vm.quitter()
+        onRetour()
+    }
 
-    BackHandler(onBack = onRetour)
+    BackHandler(onBack = retour)
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Séance") },
                 navigationIcon = {
-                    IconButton(onClick = onRetour) {
+                    IconButton(onClick = retour) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
