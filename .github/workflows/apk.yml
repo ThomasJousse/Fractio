@@ -1,0 +1,78 @@
+name: APK
+
+# À chaque push : tests + APK (téléchargeable dans l'onglet Actions).
+# Sur main (ou à la demande) : publication d'une Release « vN » avec l'APK signé,
+# que l'appli propose ensuite d'installer en une touche.
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      publier:
+        description: "Publier une Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      PUBLIER: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.publier) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Clé de signature
+        env:
+          KEYSTORE_B64: ${{ secrets.FRACTIO_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fractio.jks"
+            echo "FRACTIO_KEYSTORE_PATH=$RUNNER_TEMP/fractio.jks" >> "$GITHUB_ENV"
+            echo "Clé de signature Fractio chargée."
+          elif [ "$PUBLIER" = "true" ]; then
+            echo "::error::Secret FRACTIO_KEYSTORE_B64 absent : impossible de publier un APK signé (voir README)."
+            exit 1
+          else
+            echo "::warning::Pas de clé de signature : APK signé avec la clé de debug (test seulement)."
+          fi
+
+      - name: Tests et APK
+        env:
+          FRACTIO_KEYSTORE_PASSWORD: ${{ secrets.FRACTIO_KEYSTORE_PASSWORD }}
+          FRACTIO_KEY_ALIAS: ${{ secrets.FRACTIO_KEY_ALIAS }}
+          FRACTIO_KEY_PASSWORD: ${{ secrets.FRACTIO_KEY_PASSWORD }}
+          FRACTIO_JETON_MAJ: ${{ secrets.FRACTIO_JETON_MAJ }}
+        run: ./gradlew --no-daemon :core:test :app:assembleRelease -PversionCode=${{ github.run_number }}
+
+      - name: Renommer l'APK
+        run: |
+          mkdir -p sortie
+          cp app/build/outputs/apk/release/app-release.apk "sortie/fractio-1.0.${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fractio-1.0.${{ github.run_number }}
+          path: sortie/*.apk
+
+      - name: Publier la Release
+        if: env.PUBLIER == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ github.run_number }}" sortie/*.apk \
+            --target "${{ github.sha }}" \
+            --title "Fractio 1.0.${{ github.run_number }}" \
+            --notes "$(git log -1 --pretty=%B)"

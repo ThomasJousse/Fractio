@@ -1,0 +1,154 @@
+package fr.fractio
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.fractio.core.Seance
+import fr.fractio.sortie.SortieEnDirect
+import fr.fractio.sortie.SortieService
+import fr.fractio.ui.EcranEditeur
+import fr.fractio.ui.EcranJournal
+import fr.fractio.ui.EcranReglages
+import fr.fractio.ui.EcranSeances
+import fr.fractio.ui.EcranSortie
+import fr.fractio.ui.ThemeFractio
+import fr.fractio.ui.autorisationsSortie
+import fr.fractio.ui.batterieExclue
+import fr.fractio.ui.demanderExclusionBatterie
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            ThemeFractio { AppFractio() }
+        }
+    }
+}
+
+private enum class Onglet(val titre: String) { SEANCES("Séances"), JOURNAL("Journal"), REGLAGES("Réglages") }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppFractio() {
+    val context = LocalContext.current
+    val reglages = context.appli.reglages
+    val sortie by SortieEnDirect.vue.collectAsStateWithLifecycle()
+    var onglet by rememberSaveable { mutableStateOf(Onglet.SEANCES) }
+    var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Démarrer : on demande d'abord les autorisations utiles, puis on lance quoi qu'il arrive.
+    var aDemarrer by remember { mutableStateOf<Seance?>(null) }
+    val autorisations = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        aDemarrer?.let { SortieService.demarrer(context, it.id) }
+        aDemarrer = null
+    }
+    val demarrer: (Seance) -> Unit = { s ->
+        aDemarrer = s
+        autorisations.launch(autorisationsSortie())
+    }
+
+    // Premier lancement : proposer l'exclusion de l'optimisation de batterie.
+    var proposerBatterie by remember { mutableStateOf(!reglages.batterieProposee && !batterieExclue(context)) }
+    if (proposerBatterie) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Tenir écran éteint") },
+            text = {
+                Text(
+                    "Pour que le chrono et les annonces tiennent 45 min écran éteint, Fractio doit être exclue de " +
+                        "l'optimisation de batterie. Android va te demander de confirmer.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    reglages.batterieProposee = true
+                    proposerBatterie = false
+                    demanderExclusionBatterie(context)
+                }) { Text("Autoriser") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    reglages.batterieProposee = true
+                    proposerBatterie = false
+                }) { Text("Plus tard") }
+            },
+        )
+    }
+
+    // Une sortie en cours (ou qui vient de finir) passe devant tout le reste.
+    if (sortie !is SortieEnDirect.Vue.Aucune) {
+        EcranSortie(sortie, onFermer = { SortieEnDirect.acquitter() })
+        return
+    }
+
+    seanceOuverte?.let { id ->
+        EcranEditeur(
+            seanceId = id,
+            onRetour = { seanceOuverte = null },
+            onDemarrer = demarrer,
+        )
+        return
+    }
+
+    BackHandler(enabled = onglet != Onglet.SEANCES) { onglet = Onglet.SEANCES }
+
+    Scaffold(
+        topBar = { CenterAlignedTopAppBar(title = { Text(if (onglet == Onglet.SEANCES) "Fractio" else onglet.titre) }) },
+        bottomBar = {
+            NavigationBar {
+                for (o in Onglet.entries) {
+                    NavigationBarItem(
+                        selected = onglet == o,
+                        onClick = { onglet = o },
+                        icon = {
+                            Icon(
+                                when (o) {
+                                    Onglet.SEANCES -> Icons.Default.PlayArrow
+                                    Onglet.JOURNAL -> Icons.AutoMirrored.Filled.List
+                                    Onglet.REGLAGES -> Icons.Default.Settings
+                                },
+                                contentDescription = null,
+                            )
+                        },
+                        label = { Text(o.titre) },
+                    )
+                }
+            }
+        },
+    ) { marges ->
+        val m = Modifier.padding(marges)
+        when (onglet) {
+            Onglet.SEANCES -> EcranSeances(onOuvrir = { seanceOuverte = it }, onDemarrer = demarrer, modifier = m)
+            Onglet.JOURNAL -> EcranJournal(m)
+            Onglet.REGLAGES -> EcranReglages(m)
+        }
+    }
+}

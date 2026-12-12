@@ -1,0 +1,93 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
+}
+
+// Numéro de version : fourni par GitHub Actions (numéro du build), 1 en local.
+val codeVersion = (findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+
+// Clé de signature : fournie par GitHub Actions (secrets du dépôt).
+val cheminCle: String? = System.getenv("FRACTIO_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+
+android {
+    namespace = "fr.fractio"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "fr.fractio"
+        minSdk = 29
+        targetSdk = 35
+        versionCode = codeVersion
+        versionName = "1.0.$codeVersion"
+        buildConfigField("String", "DEPOT_GITHUB", "\"thomasjousse/fractio\"")
+        // Jeton GitHub en lecture seule, facultatif, intégré au build pour les mises à jour.
+        // Sinon il se saisit dans Réglages.
+        buildConfigField("String", "JETON_GITHUB", "\"${System.getenv("FRACTIO_JETON_MAJ") ?: ""}\"")
+    }
+
+    signingConfigs {
+        if (cheminCle != null) {
+            create("release") {
+                storeFile = file(cheminCle)
+                storePassword = System.getenv("FRACTIO_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("FRACTIO_KEY_ALIAS")
+                keyPassword = System.getenv("FRACTIO_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (cheminCle != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    implementation(project(":core"))
+
+    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation(composeBom)
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+
+    testImplementation(kotlin("test"))
+}

@@ -1,0 +1,422 @@
+package fr.fractio.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import fr.fractio.FractioAppli
+import fr.fractio.appli
+import fr.fractio.core.Allure
+import fr.fractio.core.Bloc
+import fr.fractio.core.Duree
+import fr.fractio.core.Element
+import fr.fractio.core.Etape
+import fr.fractio.core.REPETITIONS_MAX
+import fr.fractio.core.REPETITIONS_MIN
+import fr.fractio.core.Seance
+import fr.fractio.core.TypePartie
+import fr.fractio.core.dureeSecondes
+import fr.fractio.core.miseAPlat
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/** Tient la séance en cours d'édition ; chaque changement est enregistré tout seul. */
+class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : ViewModel() {
+    private val _seance = MutableStateFlow<Seance?>(null)
+    val seance: StateFlow<Seance?> = _seance
+    private var enregistrement: Job? = null
+    private var modifiee = false
+
+    init {
+        viewModelScope.launch { _seance.value = appli.depot.seance(seanceId) }
+    }
+
+    private fun modifier(transformation: (Seance) -> Seance) {
+        val s = _seance.value ?: return
+        _seance.value = transformation(s)
+        modifiee = true
+        enregistrement?.cancel()
+        enregistrement = viewModelScope.launch {
+            delay(400)
+            enregistrer()
+        }
+    }
+
+    private fun enregistrer() {
+        val s = _seance.value ?: return
+        if (!modifiee) return
+        modifiee = false
+        val propre = if (s.nom.isBlank()) s.copy(nom = "Sans nom") else s.copy(nom = s.nom.trim())
+        // Hors du ViewModel : l'enregistrement va au bout même si l'écran se ferme.
+        appli.scopeAppli.launch { appli.depot.enregistrer(propre) }
+    }
+
+    /** Enregistre tout de suite, puis lance [suite] avec la séance enregistrée. */
+    fun enregistrerPuis(suite: (Seance) -> Unit) {
+        enregistrement?.cancel()
+        val s = _seance.value ?: return
+        val propre = if (s.nom.isBlank()) s.copy(nom = "Sans nom") else s.copy(nom = s.nom.trim())
+        modifiee = false
+        viewModelScope.launch {
+            appli.depot.enregistrer(propre)
+            suite(propre)
+        }
+    }
+
+    override fun onCleared() {
+        enregistrement?.cancel()
+        enregistrer()
+    }
+
+    fun renommer(nom: String) = modifier { it.copy(nom = nom.take(60)) }
+
+    private fun modifierPartie(type: TypePartie, f: (List<Element>) -> List<Element>) =
+        modifier { it.avecPartie(type, f(it.partie(type))) }
+
+    fun ajouterEtape(type: TypePartie) = modifierPartie(type) { it + etapeParDefaut(type) }
+
+    fun ajouterBloc(type: TypePartie) = modifierPartie(type) {
+        it + Bloc(
+            repetitions = 6,
+            etapes = listOf(Etape(dureeSecondes = 60, allure = Allure.VITE), Etape(dureeSecondes = 60, allure = Allure.MARCHE)),
+        )
+    }
+
+    fun supprimer(type: TypePartie, id: String) = modifierPartie(type) { liste -> liste.filterNot { it.id == id } }
+
+    fun deplacer(type: TypePartie, de: Int, vers: Int) = modifierPartie(type) { it.deplacer(de, vers) }
+
+    /** Modifie une étape, où qu'elle soit dans la partie (seule ou dans un bloc). */
+    fun modifierEtape(type: TypePartie, id: String, f: (Etape) -> Etape) = modifierPartie(type) { liste ->
+        liste.map { el ->
+            when {
+                el is Etape && el.id == id -> f(el)
+                el is Bloc -> el.copy(etapes = el.etapes.map { if (it.id == id) f(it) else it })
+                else -> el
+            }
+        }
+    }
+
+    private fun modifierBloc(type: TypePartie, blocId: String, f: (Bloc) -> Bloc) = modifierPartie(type) { liste ->
+        liste.map { if (it is Bloc && it.id == blocId) f(it) else it }
+    }
+
+    fun repetitions(type: TypePartie, blocId: String, n: Int) =
+        modifierBloc(type, blocId) { it.copy(repetitions = n.coerceIn(REPETITIONS_MIN, REPETITIONS_MAX)) }
+
+    fun ajouterEtapeBloc(type: TypePartie, blocId: String) = modifierBloc(type, blocId) { bloc ->
+        val derniere = bloc.etapes.lastOrNull()
+        val allure = if (derniere == null || derniere.allure == Allure.MARCHE || derniere.allure == Allure.FOOTING) {
+            Allure.VITE
+        } else {
+            Allure.MARCHE
+        }
+        bloc.copy(etapes = bloc.etapes + Etape(dureeSecondes = derniere?.dureeSecondes ?: 60, allure = allure))
+    }
+
+    fun supprimerEtapeBloc(type: TypePartie, blocId: String, etapeId: String) =
+        modifierBloc(type, blocId) { b -> b.copy(etapes = b.etapes.filterNot { it.id == etapeId }) }
+
+    fun deplacerDansBloc(type: TypePartie, blocId: String, de: Int, vers: Int) =
+        modifierBloc(type, blocId) { it.copy(etapes = it.etapes.deplacer(de, vers)) }
+
+    private fun etapeParDefaut(type: TypePartie) = when (type) {
+        TypePartie.ECHAUFFEMENT -> Etape(dureeSecondes = 300, allure = Allure.FOOTING)
+        TypePartie.CORPS -> Etape(dureeSecondes = 60, allure = Allure.VITE)
+        TypePartie.RETOUR_AU_CALME -> Etape(dureeSecondes = 300, allure = Allure.MARCHE)
+    }
+}
+
+private fun <T> List<T>.deplacer(de: Int, vers: Int): List<T> {
+    if (de !in indices || vers !in indices || de == vers) return this
+    return toMutableList().apply { add(vers, removeAt(de)) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EcranEditeur(
+    seanceId: String,
+    onRetour: () -> Unit,
+    onDemarrer: (Seance) -> Unit,
+) {
+    val appli = LocalContext.current.appli
+    val vm: EditeurViewModel = viewModel(key = "editeur-$seanceId") { EditeurViewModel(appli, seanceId) }
+    val seance by vm.seance.collectAsStateWithLifecycle()
+
+    BackHandler(onBack = onRetour)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Séance") },
+                navigationIcon = {
+                    IconButton(onClick = onRetour) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
+                    }
+                },
+                actions = {
+                    val s = seance
+                    if (s != null) {
+                        FilledTonalButton(
+                            onClick = { vm.enregistrerPuis(onDemarrer) },
+                            enabled = s.estJouable,
+                            modifier = Modifier.padding(end = 8.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null)
+                            Text("Démarrer", Modifier.padding(start = 4.dp))
+                        }
+                    }
+                },
+            )
+        },
+    ) { marges ->
+        val s = seance ?: return@Scaffold
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(marges)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedTextField(
+                value = s.nom,
+                onValueChange = vm::renommer,
+                label = { Text("Nom de la séance") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Resume(s)
+            for (type in TypePartie.entries) {
+                Partie(s, type, vm)
+            }
+            Spacer(Modifier.height(48.dp))
+        }
+    }
+}
+
+@Composable
+private fun Resume(s: Seance) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(Duree.chrono(s.dureeTotaleSecondes), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    if (s.estJouable) "${s.nombreEtapesJouees} étapes" else "Ajoute au moins une étape",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (s.estJouable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Frise(s.miseAPlat(), hauteur = 24.dp)
+        }
+    }
+}
+
+@Composable
+private fun Partie(s: Seance, type: TypePartie, vm: EditeurViewModel) {
+    val elements = s.partie(type)
+    var blocASupprimer by remember { mutableStateOf<Bloc?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        EnTetePartie(type, elements.sumOf { it.dureeSecondes() })
+        ListeReordonnable(
+            elements = elements,
+            cle = { it.id },
+            onDeplacer = { de, vers -> vm.deplacer(type, de, vers) },
+        ) { element, poignee, _ ->
+            when (element) {
+                is Etape -> LigneEtape(
+                    etape = element,
+                    poignee = poignee,
+                    onModifier = { f -> vm.modifierEtape(type, element.id, f) },
+                    onSupprimer = { vm.supprimer(type, element.id) },
+                )
+                is Bloc -> CarteBloc(
+                    bloc = element,
+                    poignee = poignee,
+                    type = type,
+                    vm = vm,
+                    onSupprimer = { blocASupprimer = element },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { vm.ajouterEtape(type) }) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Text("Étape", Modifier.padding(start = 4.dp))
+            }
+            OutlinedButton(onClick = { vm.ajouterBloc(type) }) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Text("Bloc", Modifier.padding(start = 4.dp))
+            }
+        }
+    }
+    blocASupprimer?.let { b ->
+        AlertDialog(
+            onDismissRequest = { blocASupprimer = null },
+            title = { Text("Supprimer ce bloc ?") },
+            text = { Text("${b.repetitions} × ${b.etapes.size} étape(s), ${Duree.courte(b.dureeSecondes)}.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.supprimer(type, b.id)
+                    blocASupprimer = null
+                }) { Text("Supprimer") }
+            },
+            dismissButton = { TextButton(onClick = { blocASupprimer = null }) { Text("Annuler") } },
+        )
+    }
+}
+
+@Composable
+private fun LigneEtape(
+    etape: Etape,
+    poignee: Modifier,
+    onModifier: ((Etape) -> Etape) -> Unit,
+    onSupprimer: () -> Unit,
+    dansBloc: Boolean = false,
+) {
+    var choixDuree by remember { mutableStateOf(false) }
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = if (dansBloc) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface) else CardDefaults.cardColors(),
+    ) {
+        Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Poignee(poignee)
+            SelecteurAllure(etape.allure, onChoix = { a -> onModifier { it.copy(allure = a) } })
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { choixDuree = true }) {
+                Text(Duree.chrono(etape.dureeSecondes), style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = onSupprimer) { Icon(Icons.Default.Close, contentDescription = "Supprimer l'étape") }
+        }
+    }
+    if (choixDuree) {
+        DialogueDuree(
+            initiale = etape.dureeSecondes,
+            onValider = { d ->
+                choixDuree = false
+                onModifier { it.copy(dureeSecondes = d) }
+            },
+            onAnnuler = { choixDuree = false },
+        )
+    }
+}
+
+@Composable
+private fun CarteBloc(bloc: Bloc, poignee: Modifier, type: TypePartie, vm: EditeurViewModel, onSupprimer: () -> Unit) {
+    var choixRepetitions by remember { mutableStateOf(false) }
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    ) {
+        Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Poignee(poignee)
+                Text("Bloc", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = { vm.repetitions(type, bloc.id, bloc.repetitions - 1) },
+                    enabled = bloc.repetitions > REPETITIONS_MIN,
+                ) { Text("−", style = MaterialTheme.typography.titleLarge) }
+                Box(Modifier.clickable { choixRepetitions = true }.padding(horizontal = 4.dp, vertical = 8.dp)) {
+                    Text("${bloc.repetitions} ×", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                }
+                TextButton(
+                    onClick = { vm.repetitions(type, bloc.id, bloc.repetitions + 1) },
+                    enabled = bloc.repetitions < REPETITIONS_MAX,
+                ) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                IconButton(onClick = onSupprimer) { Icon(Icons.Default.Close, contentDescription = "Supprimer le bloc") }
+            }
+            ListeReordonnable(
+                elements = bloc.etapes,
+                cle = { it.id },
+                onDeplacer = { de, vers -> vm.deplacerDansBloc(type, bloc.id, de, vers) },
+                modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                espacement = 6.dp,
+            ) { etape, poigneeEtape, _ ->
+                LigneEtape(
+                    etape = etape,
+                    poignee = poigneeEtape,
+                    onModifier = { f -> vm.modifierEtape(type, etape.id, f) },
+                    onSupprimer = { vm.supprimerEtapeBloc(type, bloc.id, etape.id) },
+                    dansBloc = true,
+                )
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { vm.ajouterEtapeBloc(type, bloc.id) }) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Text("Étape dans le bloc", Modifier.padding(start = 4.dp))
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (bloc.etapes.isEmpty()) "Bloc vide" else Duree.courte(bloc.dureeSecondes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
+    }
+    if (choixRepetitions) {
+        DialogueNombre(
+            titre = "Nombre de répétitions",
+            initial = bloc.repetitions,
+            bornes = REPETITIONS_MIN..REPETITIONS_MAX,
+            onValider = {
+                choixRepetitions = false
+                vm.repetitions(type, bloc.id, it)
+            },
+            onAnnuler = { choixRepetitions = false },
+        )
+    }
+}

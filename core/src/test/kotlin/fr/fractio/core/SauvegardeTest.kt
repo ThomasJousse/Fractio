@@ -1,0 +1,79 @@
+package fr.fractio.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class SauvegardeTest {
+
+    private val seance = Seance(
+        nom = "Fractionné",
+        echauffement = listOf(Etape(dureeSecondes = 600, allure = Allure.FOOTING)),
+        corps = listOf(
+            Bloc(
+                repetitions = 6,
+                etapes = listOf(Etape(dureeSecondes = 60, allure = Allure.VITE), Etape(dureeSecondes = 60, allure = Allure.MARCHE)),
+            ),
+        ),
+    )
+
+    private val sortie = Sortie(debutEpochMs = 1_765_000_000_000, nomSeance = "Fractionné", terminee = true, dureeSecondes = 1320)
+
+    @Test
+    fun `aller-retour json`() {
+        val fichier = FichierSauvegarde(exporteLeEpochMs = 1L, seances = listOf(seance), journal = listOf(sortie))
+        val texte = Sauvegarde.ecrire(fichier)
+        assertTrue("\"type\": \"bloc\"" in texte)
+        assertEquals(fichier, Sauvegarde.lire(texte))
+    }
+
+    @Test
+    fun `fichier etranger refuse`() {
+        assertFailsWith<IllegalArgumentException> { Sauvegarde.lire("{\"a\":1}") }
+        assertFailsWith<IllegalArgumentException> {
+            Sauvegarde.lire("""{"format":"autre","exporteLeEpochMs":1,"seances":[],"journal":[]}""")
+        }
+    }
+
+    @Test
+    fun `import remplace par nom et fusionne le journal`() {
+        val existante = Seance(nom = "fractionné ", corps = listOf(Etape(dureeSecondes = 30, allure = Allure.SPRINT)))
+        val autre = Seance(nom = "Footing", echauffement = listOf(Etape(dureeSecondes = 1800, allure = Allure.FOOTING)))
+        val nouvelle = Seance(id = autre.id, nom = "Côtes", corps = listOf(Etape(dureeSecondes = 45, allure = Allure.SPRINT)))
+        val fichier = FichierSauvegarde(
+            exporteLeEpochMs = 1L,
+            seances = listOf(seance, nouvelle),
+            journal = listOf(sortie, sortie.copy(id = "copie-meme-cle"), sortie.copy(id = "autre", debutEpochMs = 5)),
+        )
+        val r = Sauvegarde.fusionner(listOf(existante, autre), listOf(sortie), fichier)
+
+        assertEquals(1, r.seancesRemplacees)
+        assertEquals(1, r.seancesAjoutees)
+        val remplacee = r.seancesAEnregistrer.first { it.nom == "Fractionné" }
+        assertEquals(existante.id, remplacee.id) // garde la place de l'ancienne
+        assertEquals(seance.corps, remplacee.corps)
+        val ajoutee = r.seancesAEnregistrer.first { it.nom == "Côtes" }
+        assertTrue(ajoutee.id != autre.id) // l'identifiant pris par « Footing » n'est pas écrasé
+
+        assertEquals(listOf("autre"), r.sortiesAjoutees.map { it.id })
+    }
+
+    @Test
+    fun `nom du fichier`() {
+        assertEquals("fractio-sauvegarde-2026-03-07.json", Sauvegarde.nomFichier(2026, 3, 7))
+    }
+
+    @Test
+    fun `sons wav valides`() {
+        for (a in Allure.entries) {
+            val wav = Sons.wavAllure(a)
+            assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
+            assertTrue(wav.size > 44 + 1000)
+        }
+        // Du plus grave au plus aigu
+        val hauteurs = Allure.entries.map { Sons.notes(it).first().hz }
+        assertEquals(hauteurs.sorted(), hauteurs)
+        assertTrue(Sons.notesBip.first().hz > hauteurs.last())
+    }
+}
