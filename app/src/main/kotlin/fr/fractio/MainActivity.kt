@@ -1,6 +1,8 @@
 package fr.fractio
 
+import android.content.Intent
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,6 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.core.Seance
+import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
 import fr.fractio.ui.EcranEditeur
@@ -42,6 +46,7 @@ import fr.fractio.ui.ThemeFractio
 import fr.fractio.ui.autorisationsSortie
 import fr.fractio.ui.batterieExclue
 import fr.fractio.ui.demanderExclusionBatterie
+import fr.fractio.ui.ouvrir
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +57,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private var voixVerifiee = false
 
 private enum class Onglet(val titre: String) { SEANCES("Séances"), JOURNAL("Journal"), REGLAGES("Réglages") }
 
@@ -100,6 +107,34 @@ private fun AppFractio() {
                     proposerBatterie = false
                 }) { Text("Plus tard") }
             },
+        )
+    }
+
+    // Test de la voix au lancement (une fois par démarrage de l'appli).
+    var voixAbsente by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!voixVerifiee) {
+            voixVerifiee = true
+            voixAbsente = LecteurAudio.voixFrancaiseDisponible(context) == false
+        }
+    }
+    if (voixAbsente && !proposerBatterie) {
+        AlertDialog(
+            onDismissRequest = { voixAbsente = false },
+            title = { Text("Voix française absente") },
+            text = {
+                Text(
+                    "La synthèse vocale du téléphone ne parle pas français (ou sa voix n'est pas téléchargée) : " +
+                        "les annonces seraient muettes. Les sons d'allure et les bips, eux, fonctionnent.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    voixAbsente = false
+                    ouvrir(context, Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                }) { Text("Installer la voix") }
+            },
+            dismissButton = { TextButton(onClick = { voixAbsente = false }) { Text("Plus tard") } },
         )
     }
 

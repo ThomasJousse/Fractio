@@ -167,6 +167,23 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
         soundPool.release()
     }
 
+    companion object {
+        /** Test au lancement : la synthèse vocale parle-t-elle français ? Null si on ne sait pas. */
+        suspend fun voixFrancaiseDisponible(context: Context): Boolean? {
+            val pret = CompletableDeferred<Boolean>()
+            val moteur = TextToSpeech(context.applicationContext) { statut -> pret.complete(statut == TextToSpeech.SUCCESS) }
+            return try {
+                when (withTimeoutOrNull(6_000) { pret.await() }) {
+                    null -> null
+                    false -> false
+                    true -> moteur.isLanguageAvailable(Locale.FRANCE) >= TextToSpeech.LANG_AVAILABLE
+                }
+            } finally {
+                moteur.shutdown()
+            }
+        }
+    }
+
     private suspend fun jouerSequence(morceaux: List<Morceau>) {
         val maGeneration = generation
         occupe = true
