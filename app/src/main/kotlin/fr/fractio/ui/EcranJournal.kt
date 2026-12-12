@@ -1,7 +1,12 @@
 package fr.fractio.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,39 +58,42 @@ fun EcranJournal(modifier: Modifier = Modifier) {
     var aSupprimer by remember { mutableStateOf<Sortie?>(null) }
 
     val liste = journal
-    when {
-        liste == null -> Unit
-        liste.isEmpty() -> Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-            Text(
-                "Le journal est vide.\nChaque sortie, terminée ou arrêtée, s'y note toute seule.",
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    LazyColumn(
+        modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "bandeau") {
+            Bandeau(
+                titre = "Journal",
+                sousTitre = when {
+                    liste.isNullOrEmpty() -> "Tes sorties s'y noteront toutes seules."
+                    liste.size == 1 -> "1 sortie"
+                    else -> "${liste.size} sorties"
+                },
+                fond = Washi.mizuPale,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
             )
         }
-        else -> LazyColumn(
-            modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(liste, key = { it.id }) { sortie ->
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(dateSortie(sortie.debutEpochMs), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(sortie.nomSeance, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                if (sortie.terminee) "Terminée" else "Arrêtée" + (sortie.etapeAtteinte?.let { " — $it" } ?: ""),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (sortie.terminee) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        Text(Duree.chrono(sortie.dureeSecondes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { aSupprimer = sortie }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Supprimer la ligne")
-                        }
-                    }
+        when {
+            liste == null -> Unit
+            liste.isEmpty() -> item(key = "vide") {
+                Column(
+                    Modifier.fillMaxWidth().padding(40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    EstampeFuji(Modifier.width(200.dp).height(136.dp))
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        "Le journal est vide.\nChaque sortie, terminée ou arrêtée, s'y note toute seule.",
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+            }
+            else -> items(liste, key = { it.id }) { sortie ->
+                LigneJournal(sortie, onSupprimer = { aSupprimer = sortie }, modifier = Modifier.padding(horizontal = 16.dp))
             }
         }
     }
@@ -104,5 +111,59 @@ fun EcranJournal(modifier: Modifier = Modifier) {
             },
             dismissButton = { TextButton(onClick = { aSupprimer = null }) { Text("Annuler") } },
         )
+    }
+}
+
+private val formatJour = DateTimeFormatter.ofPattern("d", Locale.FRANCE)
+private val formatMois = DateTimeFormatter.ofPattern("MMM", Locale.FRANCE)
+private val formatHeure = DateTimeFormatter.ofPattern("EEEE · HH:mm", Locale.FRANCE)
+
+@Composable
+private fun LigneJournal(sortie: Sortie, onSupprimer: () -> Unit, modifier: Modifier = Modifier) {
+    val date = Instant.ofEpochMilli(sortie.debutEpochMs).atZone(ZoneId.systemDefault())
+    val (pale, vif) = if (sortie.terminee) Washi.matchaPale to Washi.matchaFonce else Washi.sangoPale to Washi.sangoFonce
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Petite page de calendrier
+            Surface(shape = MaterialTheme.shapes.medium, color = pale, modifier = Modifier.width(58.dp)) {
+                Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(formatJour.format(date), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+                    Text(formatMois.format(date).trimEnd('.'), style = MaterialTheme.typography.labelMedium, color = vif)
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(sortie.nomSeance, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    formatHeure.format(date).replaceFirstChar { it.uppercase() },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Surface(shape = RoundedCornerShape(50), color = pale) {
+                    Text(
+                        if (sortie.terminee) "Terminée" else "Arrêtée",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = vif,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+                sortie.etapeAtteinte?.let {
+                    Spacer(Modifier.height(4.dp))
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(Duree.chrono(sortie.dureeSecondes), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                IconButton(onClick = onSupprimer) {
+                    Icon(Icons.Default.Delete, contentDescription = "Supprimer la ligne", tint = MaterialTheme.colorScheme.outline)
+                }
+            }
+        }
     }
 }

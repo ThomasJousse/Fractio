@@ -2,33 +2,46 @@ package fr.fractio.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.Duree
 import fr.fractio.core.EtapePlanifiee
 import fr.fractio.core.Programme
@@ -63,17 +76,19 @@ fun EcranSortie(vue: SortieEnDirect.Vue, onFermer: () -> Unit) {
 
 @Composable
 private fun Preparation(nom: String, onArreter: () -> Unit) {
-    Surface(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(Washi.papier)) {
+        Seigaiha(Modifier.fillMaxSize(), fond = Washi.papier, trait = Washi.trait.copy(alpha = 0.5f), rayon = 30.dp)
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(nom, style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(24.dp))
-            CircularProgressIndicator()
-            Spacer(Modifier.height(12.dp))
-            Text("Préparation de la voix…")
+            Spacer(Modifier.weight(1f))
+            Etiquette(nom, Washi.papierClair)
+            Spacer(Modifier.height(28.dp))
+            CircularProgressIndicator(color = Washi.ume, trackColor = Washi.sakuraPale, strokeCap = StrokeCap.Round)
+            Spacer(Modifier.height(16.dp))
+            Text("La voix s'échauffe…", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.weight(1f))
             BoutonMaintenir("Maintenir pour annuler", onArreter, Modifier.fillMaxWidth())
         }
@@ -83,140 +98,216 @@ private fun Preparation(nom: String, onArreter: () -> Unit) {
 @Composable
 private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
     val etat = vue.etat
-    val (fond, texte) = when (etat) {
-        is Programme.Etat.EnCours -> etat.etape.allure.couleur to etat.etape.allure.couleurTexte
-        else -> MaterialTheme.colorScheme.surface to MaterialTheme.colorScheme.onSurface
+    val cible = when (etat) {
+        is Programme.Etat.EnCours -> etat.etape.allure.couleur
+        else -> Washi.papier
     }
+    val fond by animateColorAsState(cible, tween(600), label = "fond")
+
     Box(Modifier.fillMaxSize().background(fond)) {
+        Seigaiha(
+            Modifier.fillMaxWidth().height(140.dp).align(Alignment.BottomCenter),
+            fond = fond,
+            trait = Color.White.copy(alpha = 0.35f),
+            rayon = 28.dp,
+        )
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(vue.nomSeance, color = texte.copy(alpha = 0.8f), style = MaterialTheme.typography.titleMedium)
+            Text(vue.nomSeance, color = Washi.sumiDoux, style = MaterialTheme.typography.titleMedium)
             when (etat) {
-                is Programme.Etat.CompteARebours -> CompteARebours(etat, vue.suivante, texte)
-                is Programme.Etat.EnCours -> EtapeEnCours(etat, vue, texte)
+                is Programme.Etat.CompteARebours -> CompteARebours(etat, vue.suivante)
+                is Programme.Etat.EnCours -> EtapeEnCours(etat, vue)
                 is Programme.Etat.Terminee -> Spacer(Modifier.weight(1f))
             }
             if (vue.enAppel) {
-                Text(
-                    "Appel en cours : sons coupés, le chrono continue",
-                    color = texte,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
+                Etiquette("Appel en cours : sons coupés, le chrono continue", Color.White.copy(alpha = 0.6f))
+                Spacer(Modifier.height(12.dp))
             }
             BoutonMaintenir(
                 "Maintenir pour arrêter",
                 onArreter,
                 Modifier.fillMaxWidth(),
-                fond = Color.Black.copy(alpha = 0.25f),
-                remplissage = Color.Black,
-                couleurTexte = texte,
+                fond = Color.White.copy(alpha = 0.55f),
+                remplissage = Washi.sumi.copy(alpha = 0.25f),
+                couleurTexte = Washi.sumi,
             )
         }
     }
 }
 
+/** Petite étiquette arrondie. */
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.CompteARebours(
-    etat: Programme.Etat.CompteARebours,
-    premiere: EtapePlanifiee?,
-    texte: Color,
-) {
-    Spacer(Modifier.weight(1f))
-    Text("Départ dans", color = texte, style = MaterialTheme.typography.headlineMedium)
-    Text(
-        "${(etat.restantMs + 999) / 1000}",
-        color = texte,
-        fontSize = 140.sp,
-        fontWeight = FontWeight.Black,
-    )
-    premiere?.let {
+private fun Etiquette(texte: String, fond: Color) {
+    Surface(shape = RoundedCornerShape(50), color = fond, contentColor = Washi.sumi) {
         Text(
-            "Puis ${it.partie.libelle.lowercase()} : ${it.allure.libelle} ${Duree.chrono(it.dureeSecondes)}",
-            color = texte,
-            style = MaterialTheme.typography.titleMedium,
+            texte,
+            style = MaterialTheme.typography.labelLarge,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
+    }
+}
+
+/** Anneau qui se vide au fil de l'étape, le contenu au centre. */
+@Composable
+private fun Anneau(
+    progression: Float,
+    couleur: Color,
+    piste: Color,
+    modifier: Modifier = Modifier,
+    epaisseur: Dp = 14.dp,
+    contenu: @Composable ColumnScope.() -> Unit,
+) {
+    Box(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val e = epaisseur.toPx()
+            val trait = Stroke(width = e, cap = StrokeCap.Round)
+            val decalage = androidx.compose.ui.geometry.Offset(e / 2, e / 2)
+            val taille = androidx.compose.ui.geometry.Size(size.width - e, size.height - e)
+            drawArc(piste, 0f, 360f, useCenter = false, topLeft = decalage, size = taille, style = Stroke(width = e))
+            if (progression > 0f) {
+                drawArc(couleur, -90f, 360f * progression.coerceIn(0f, 1f), useCenter = false, topLeft = decalage, size = taille, style = trait)
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, content = contenu)
+    }
+}
+
+@Composable
+private fun ColumnScope.CompteARebours(etat: Programme.Etat.CompteARebours, premiere: EtapePlanifiee?) {
+    Spacer(Modifier.weight(1f))
+    Anneau(
+        progression = etat.restantMs / (COMPTE_A_REBOURS_SECONDES * 1000f),
+        couleur = Washi.ume,
+        piste = Washi.sakuraPale,
+        modifier = Modifier.fillMaxWidth(0.78f),
+    ) {
+        Text("Départ dans", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "${(etat.restantMs + 999) / 1000}",
+            fontSize = 120.sp,
+            lineHeight = 120.sp,
+            fontWeight = FontWeight.Black,
+            fontFamily = Nunito,
+        )
+    }
+    premiere?.let {
+        Spacer(Modifier.height(20.dp))
+        Etiquette("Puis ${it.partie.libelle.lowercase()} : ${it.allure.libelle} ${Duree.chrono(it.dureeSecondes)}", it.allure.couleur)
     }
     Spacer(Modifier.weight(1f))
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.EtapeEnCours(
-    etat: Programme.Etat.EnCours,
-    vue: SortieEnDirect.Vue.EnCours,
-    texte: Color,
-) {
+private fun ColumnScope.EtapeEnCours(etat: Programme.Etat.EnCours, vue: SortieEnDirect.Vue.EnCours) {
     val e = etat.etape
-    Text(e.partie.libelle, color = texte, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
+    Etiquette(e.partie.libelle, Color.White.copy(alpha = 0.55f))
     Spacer(Modifier.weight(1f))
-    Text(
-        e.allure.libelle.uppercase(),
-        color = texte,
-        fontSize = 76.sp,
-        lineHeight = 80.sp,
-        fontWeight = FontWeight.Black,
-        textAlign = TextAlign.Center,
-        maxLines = 1,
-    )
-    Text(
-        Duree.chronoRestant(etat.restantEtapeMs),
-        color = texte,
-        fontSize = 96.sp,
-        fontWeight = FontWeight.Bold,
-        fontFamily = FontFamily.Monospace,
-    )
-    e.position?.let {
-        Text("${it.numero} / ${it.total}", color = texte, fontSize = 48.sp, fontWeight = FontWeight.Bold)
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val cote = minOf(maxWidth * 0.9f, 380.dp)
+        Anneau(
+            progression = etat.restantEtapeMs / (e.dureeSecondes * 1000f),
+            couleur = Washi.sumi.copy(alpha = 0.75f),
+            piste = Color.White.copy(alpha = 0.45f),
+            modifier = Modifier.width(cote),
+            epaisseur = 16.dp,
+        ) {
+            Text(
+                e.allure.libelle.uppercase(),
+                fontSize = 46.sp,
+                lineHeight = 48.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 2.sp,
+                maxLines = 1,
+            )
+            Text(
+                Duree.chronoRestant(etat.restantEtapeMs),
+                fontSize = 84.sp,
+                lineHeight = 88.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = Nunito,
+            )
+            e.position?.let {
+                Surface(shape = RoundedCornerShape(50), color = Washi.sumi, contentColor = Washi.papier) {
+                    Text(
+                        "${it.numero} / ${it.total}",
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Black,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
     }
     Spacer(Modifier.weight(1f))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Column {
-            Text("Reste au total", color = texte.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
-            Text(Duree.chronoRestant(etat.totalRestantMs), color = texte, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text("Étape", color = texte.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
-            Text("${e.index + 1} / ${vue.nombreEtapes}", color = texte, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Pave("Reste au total", Duree.chronoRestant(etat.totalRestantMs), Modifier.weight(1f))
+        Pave("Étape", "${e.index + 1} / ${vue.nombreEtapes}", Modifier.weight(1f))
     }
     vue.suivante?.let {
-        Text(
-            "Ensuite : ${it.allure.libelle} ${Duree.chrono(it.dureeSecondes)}",
-            color = texte,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        Spacer(Modifier.height(12.dp))
+        Etiquette("Ensuite : ${it.allure.libelle} ${Duree.chrono(it.dureeSecondes)}", Color.White.copy(alpha = 0.55f))
     }
     Spacer(Modifier.height(16.dp))
 }
 
 @Composable
+private fun Pave(titre: String, valeur: String, modifier: Modifier = Modifier) {
+    Surface(modifier, shape = MaterialTheme.shapes.medium, color = Color.White.copy(alpha = 0.5f), contentColor = Washi.sumi) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text(titre, style = MaterialTheme.typography.labelMedium, color = Washi.sumiDoux)
+            Text(valeur, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+        }
+    }
+}
+
+@Composable
 private fun Finie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
-    Surface(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(Washi.papier)) {
+        Seigaiha(
+            Modifier.fillMaxWidth().height(180.dp).align(Alignment.BottomCenter),
+            fond = Washi.papier,
+            trait = Washi.trait,
+            rayon = 28.dp,
+        )
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Text(vue.nomSeance, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
+            EstampeFuji(Modifier.width(200.dp).height(136.dp))
+            Spacer(Modifier.height(20.dp))
+            if (vue.terminee) {
+                Text("お疲れさま", style = MaterialTheme.typography.titleMedium, color = Washi.ume, letterSpacing = 4.sp)
+            }
             Text(
                 if (vue.terminee) "Séance terminée" else "Sortie arrêtée",
                 style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold,
             )
-            Spacer(Modifier.height(16.dp))
-            Text(Duree.chrono(vue.dureeSecondes), fontSize = 64.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            vue.etapeAtteinte?.let {
-                Spacer(Modifier.height(8.dp))
-                Text(it, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            Text(vue.nomSeance, style = MaterialTheme.typography.titleMedium, color = Washi.sumiDoux)
+            Spacer(Modifier.height(20.dp))
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = if (vue.terminee) Washi.matchaPale else Washi.sangoPale,
+            ) {
+                Column(Modifier.padding(horizontal = 28.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(Duree.chrono(vue.dureeSecondes), fontSize = 56.sp, fontWeight = FontWeight.Black, fontFamily = Nunito)
+                    vue.etapeAtteinte?.let {
+                        Text(it, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+                    }
+                }
             }
-            Spacer(Modifier.height(16.dp))
-            Text("Notée au journal.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(32.dp))
-            Button(onClick = onFermer) { Text("Fermer") }
+            Spacer(Modifier.height(12.dp))
+            Text("Notée au journal.", color = Washi.sumiDoux)
+            Spacer(Modifier.height(28.dp))
+            Button(
+                onClick = onFermer,
+                colors = ButtonDefaults.buttonColors(containerColor = Washi.sumi, contentColor = Washi.papier),
+                modifier = Modifier.height(52.dp),
+            ) { Text("Fermer", Modifier.padding(horizontal = 24.dp)) }
         }
     }
 }

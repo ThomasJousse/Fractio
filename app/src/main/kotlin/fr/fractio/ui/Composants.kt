@@ -77,20 +77,20 @@ import fr.fractio.core.TypePartie
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Frise colorée par allure, de l'échauffement au retour au calme ; un trait blanc sépare les parties. */
+/** Frise colorée par allure, de l'échauffement au retour au calme ; un espace sépare les parties. */
 @Composable
 fun Frise(etapes: List<EtapePlanifiee>, modifier: Modifier = Modifier, hauteur: Dp = 18.dp) {
     val total = etapes.lastOrNull()?.finSecondes ?: 0
     val vide = MaterialTheme.colorScheme.surfaceVariant
-    val separateur = MaterialTheme.colorScheme.surface
+    val separateur = MaterialTheme.colorScheme.surfaceContainerLowest
     Canvas(
         modifier
             .fillMaxWidth()
             .height(hauteur)
-            .clip(RoundedCornerShape(6.dp)),
+            .clip(RoundedCornerShape(50)),
     ) {
         if (total == 0) {
-            drawRoundRect(vide, cornerRadius = CornerRadius(6.dp.toPx()))
+            drawRoundRect(vide, cornerRadius = CornerRadius(size.height / 2))
             return@Canvas
         }
         val parSeconde = size.width / total
@@ -101,9 +101,14 @@ fun Frise(etapes: List<EtapePlanifiee>, modifier: Modifier = Modifier, hauteur: 
                 size = Size(e.dureeSecondes * parSeconde + 0.5f, size.height),
             )
         }
+        // Liseré fin entre deux étapes, espace franc entre deux parties.
         for (e in etapes) {
-            if (e.premiereDeLaPartie && e.index > 0) {
-                drawRect(separateur, topLeft = Offset(e.debutSecondes * parSeconde - 1.dp.toPx(), 0f), size = Size(2.dp.toPx(), size.height))
+            if (e.index == 0) continue
+            val x = e.debutSecondes * parSeconde
+            if (e.premiereDeLaPartie) {
+                drawRect(separateur, topLeft = Offset(x - 1.5.dp.toPx(), 0f), size = Size(3.dp.toPx(), size.height))
+            } else if (e.dureeSecondes * parSeconde > 3.dp.toPx()) {
+                drawRect(Color.White.copy(alpha = 0.45f), topLeft = Offset(x - 0.5.dp.toPx(), 0f), size = Size(1.dp.toPx(), size.height))
             }
         }
     }
@@ -120,17 +125,26 @@ fun SelecteurAllure(allure: Allure, onChoix: (Allure) -> Unit, modifier: Modifie
             shape = RoundedCornerShape(50),
             modifier = Modifier.clickable { ouvert = true },
         ) {
-            Text(
-                allure.libelle,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+            Row(
+                Modifier.padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(allure.couleurFoncee))
+                Spacer(Modifier.width(8.dp))
+                Text(allure.libelle, fontWeight = FontWeight.ExtraBold)
+                Text(" ▾", color = allure.couleurTexte.copy(alpha = 0.6f))
+            }
         }
         DropdownMenu(expanded = ouvert, onDismissRequest = { ouvert = false }) {
             for (a in Allure.entries) {
                 DropdownMenuItem(
                     text = { Text(a.libelle) },
-                    leadingIcon = { Box(Modifier.size(16.dp).clip(CircleShape).background(a.couleur)) },
+                    leadingIcon = {
+                        Box(
+                            Modifier.size(22.dp).clip(CircleShape).background(a.couleur),
+                            contentAlignment = Alignment.Center,
+                        ) { Box(Modifier.size(8.dp).clip(CircleShape).background(a.couleurFoncee)) }
+                    },
                     onClick = {
                         ouvert = false
                         onChoix(a)
@@ -302,7 +316,7 @@ fun <T> ListeReordonnable(
 @Composable
 fun Poignee(modifier: Modifier) {
     Box(modifier.size(40.dp), contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.Menu, contentDescription = "Glisser pour déplacer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Default.Menu, contentDescription = "Glisser pour déplacer", tint = MaterialTheme.colorScheme.outline)
     }
 }
 
@@ -313,9 +327,9 @@ fun BoutonMaintenir(
     onDeclenche: () -> Unit,
     modifier: Modifier = Modifier,
     dureeMs: Int = 1500,
-    fond: Color = MaterialTheme.colorScheme.errorContainer,
-    remplissage: Color = MaterialTheme.colorScheme.error,
-    couleurTexte: Color = MaterialTheme.colorScheme.onErrorContainer,
+    fond: Color = Washi.sangoPale,
+    remplissage: Color = Washi.sango,
+    couleurTexte: Color = Washi.sumi,
 ) {
     val progression = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -323,8 +337,8 @@ fun BoutonMaintenir(
     var animation by remember { mutableStateOf<Job?>(null) }
     Box(
         modifier
-            .height(72.dp)
-            .clip(RoundedCornerShape(36.dp))
+            .height(64.dp)
+            .clip(RoundedCornerShape(50))
             .background(fond)
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -350,7 +364,7 @@ fun BoutonMaintenir(
                 .align(Alignment.CenterStart)
                 .fillMaxHeight()
                 .fillMaxWidth(progression.value)
-                .background(remplissage.copy(alpha = 0.55f)),
+                .background(remplissage),
         )
         Text(texte, color = couleurTexte, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
     }
@@ -373,13 +387,24 @@ fun compteurRetours(): Int {
 
 @Composable
 fun EnTetePartie(type: TypePartie, dureeSecondes: Int) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(type.libelle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.width(8.dp))
-        Text(
-            if (dureeSecondes > 0) Duree.courte(dureeSecondes) else "vide",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    val (fond, encre) = when (type) {
+        TypePartie.ECHAUFFEMENT -> Washi.mizuPale to Washi.mizuFonce
+        TypePartie.CORPS -> Washi.sakuraPale to Washi.ume
+        TypePartie.RETOUR_AU_CALME -> Washi.matchaPale to Washi.matchaFonce
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(fond), contentAlignment = Alignment.Center) {
+            Text("${type.ordinal + 1}", color = encre, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(type.libelle, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        Surface(shape = RoundedCornerShape(50), color = fond) {
+            Text(
+                if (dureeSecondes > 0) Duree.courte(dureeSecondes) else "vide",
+                style = MaterialTheme.typography.labelLarge,
+                color = encre,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
     }
 }

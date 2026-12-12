@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="fond">#FFFFFBFE</color>
-    <color name="icone_fond">#FF1B1F2A</color>
+    <!-- 生成 kinari : papier washi -->
+    <color name="fond">#FFFBF7F0</color>
+    <!-- 桜 sakura pâle -->
+    <color name="icone_fond">#FFFCEBEE</color>
 </resources>

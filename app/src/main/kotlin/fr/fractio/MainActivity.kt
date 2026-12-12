@@ -1,13 +1,20 @@
 package fr.fractio
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.unit.dp
+import fr.fractio.ui.Washi
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -15,8 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -52,7 +57,11 @@ import fr.fractio.ui.ouvrir
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Papier washi clair : icônes système sombres, quel que soit le thème du téléphone.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         setContent {
             ThemeFractio { AppFractio() }
         }
@@ -63,7 +72,6 @@ private var voixVerifiee = false
 
 private enum class Onglet(val titre: String) { SEANCES("Séances"), JOURNAL("Journal"), REGLAGES("Réglages") }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AppFractio() {
     val context = LocalContext.current
@@ -163,9 +171,10 @@ private fun AppFractio() {
     BackHandler(enabled = onglet != Onglet.SEANCES) { onglet = Onglet.SEANCES }
 
     Scaffold(
-        topBar = { CenterAlignedTopAppBar(title = { Text(if (onglet == Onglet.SEANCES) "Fractio" else onglet.titre) }) },
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
                 for (o in Onglet.entries) {
                     NavigationBarItem(
                         selected = onglet == o,
@@ -181,6 +190,13 @@ private fun AppFractio() {
                             )
                         },
                         label = { Text(o.titre) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = Washi.sakura,
+                            selectedIconColor = Washi.sumi,
+                            selectedTextColor = Washi.sumi,
+                            unselectedIconColor = Washi.sumiDoux,
+                            unselectedTextColor = Washi.sumiDoux,
+                        ),
                     )
                 }
             }

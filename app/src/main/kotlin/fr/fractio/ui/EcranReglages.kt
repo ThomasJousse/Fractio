@@ -12,7 +12,23 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -26,7 +42,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,28 +83,52 @@ fun EcranReglages(modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .verticalScroll(rememberScrollState()),
     ) {
-        SectionAnnonces()
-        SectionBatterie()
-        SectionAutorisations()
-        SectionSauvegarde()
-        SectionMiseAJour()
-        Text(
-            "Fractio ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Bandeau("Réglages", "Voix, batterie, sauvegarde", Washi.fujiPale, Modifier.fillMaxWidth())
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Contenu()
+        }
     }
 }
 
 @Composable
+private fun Contenu() {
+    SectionAnnonces()
+    SectionBatterie()
+    SectionAutorisations()
+    SectionSauvegarde()
+    SectionMiseAJour()
+    Text(
+        "Fractio ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
 private fun Section(titre: String, contenu: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(titre, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    val (icone, pale, vif) = when (titre) {
+        "Annonces" -> Triple(Icons.Default.Notifications, Washi.sakuraPale, Washi.ume)
+        "Batterie" -> Triple(Icons.Default.Info, Washi.kuchinashiPale, Color(0xFFB0862A))
+        "Autorisations" -> Triple(Icons.Default.Lock, Washi.mizuPale, Washi.mizuFonce)
+        "Sauvegarde" -> Triple(Icons.Default.Share, Washi.matchaPale, Washi.matchaFonce)
+        else -> Triple(Icons.Default.Refresh, Washi.fujiPale, Washi.fujiFonce)
+    }
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(pale), contentAlignment = Alignment.Center) {
+                    Icon(icone, contentDescription = null, tint = vif, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(titre, style = MaterialTheme.typography.titleLarge)
+            }
             contenu()
         }
     }
@@ -99,7 +138,7 @@ private fun Section(titre: String, contenu: @Composable ColumnScope.() -> Unit) 
 private fun Etat(ok: Boolean, texteOk: String, texteKo: String) {
     Text(
         (if (ok) "✓ " else "✗ ") + (if (ok) texteOk else texteKo),
-        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+        color = if (ok) Washi.matchaFonce else Washi.sangoFonce,
         style = MaterialTheme.typography.bodyLarge,
     )
 }
@@ -116,7 +155,16 @@ private fun SectionAnnonces() {
 
     Section("Annonces") {
         Text("Volume des annonces et des sons : ${(volume * 100).toInt()} %")
-        Slider(value = volume, onValueChange = reglages::changerVolume, valueRange = Reglages.VOLUME_MIN..1f)
+        Slider(
+            value = volume,
+            onValueChange = reglages::changerVolume,
+            valueRange = Reglages.VOLUME_MIN..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = Washi.ume,
+                activeTrackColor = Washi.sakura,
+                inactiveTrackColor = Washi.sakuraPale,
+            ),
+        )
         Text(
             "Le volume général se règle avec les boutons du téléphone pendant la sortie.",
             style = MaterialTheme.typography.bodySmall,

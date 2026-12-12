@@ -57,6 +57,16 @@ jobs:
           FRACTIO_JETON_MAJ: ${{ secrets.FRACTIO_JETON_MAJ }}
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:assembleRelease -PversionCode=${{ github.run_number }}
 
+      - name: Captures d'écran (journal)
+        if: ${{ !cancelled() && contains(github.event.head_commit.message, '[captures]') }}
+        run: |
+          for f in app/build/captures/*.png; do
+            echo "CAPTURE-DEBUT $(basename "$f")"
+            base64 -w0 "$f"
+            echo
+            echo "CAPTURE-FIN"
+          done
+
       - name: Rapports de tests
         if: failure()
         uses: actions/upload-artifact@v4

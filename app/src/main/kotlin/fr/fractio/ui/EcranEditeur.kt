@@ -1,7 +1,19 @@
 package fr.fractio.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +33,11 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -214,8 +222,10 @@ fun EcranEditeur(
     BackHandler(onBack = retour)
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = { Text("Séance") },
                 navigationIcon = {
                     IconButton(onClick = retour) {
@@ -225,10 +235,11 @@ fun EcranEditeur(
                 actions = {
                     val s = seance
                     if (s != null) {
-                        FilledTonalButton(
+                        Button(
                             onClick = { vm.enregistrerPuis(onDemarrer) },
                             enabled = s.estJouable,
                             modifier = Modifier.padding(end = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Washi.sumi, contentColor = Washi.papier),
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null)
                             Text("Démarrer", Modifier.padding(start = 4.dp))
@@ -248,11 +259,21 @@ fun EcranEditeur(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OutlinedTextField(
+            TextField(
                 value = s.nom,
                 onValueChange = vm::renommer,
                 label = { Text("Nom de la séance") },
                 singleLine = true,
+                textStyle = MaterialTheme.typography.titleLarge,
+                shape = MaterialTheme.shapes.medium,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    focusedLabelColor = Washi.ume,
+                    cursorColor = Washi.ume,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
             Resume(s)
@@ -266,20 +287,35 @@ fun EcranEditeur(
 
 @Composable
 private fun Resume(s: Seance) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(Duree.chrono(s.dureeTotaleSecondes), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    if (s.estJouable) "${s.nombreEtapesJouees} étapes" else "Ajoute au moins une étape",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (s.estJouable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = Washi.sakuraPale) {
+        Box {
+            Seigaiha(
+                Modifier.matchParentSize(),
+                fond = Washi.sakuraPale,
+                trait = Color.White.copy(alpha = 0.7f),
+                rayon = 20.dp,
+            )
+            Column(
+                Modifier
+                    .background(
+                        Brush.horizontalGradient(0f to Washi.sakuraPale, 0.6f to Washi.sakuraPale.copy(alpha = 0.9f), 1f to Washi.sakuraPale.copy(alpha = 0.4f)),
+                    )
+                    .padding(20.dp),
+            ) {
+                Text("Durée totale", style = MaterialTheme.typography.labelLarge, color = Washi.sumiDoux)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(Duree.chrono(s.dureeTotaleSecondes), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        if (s.estJouable) "${s.nombreEtapesJouees} étapes" else "Ajoute au moins une étape",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (s.estJouable) Washi.sumiDoux else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Frise(s.miseAPlat(), hauteur = 22.dp)
             }
-            Spacer(Modifier.height(10.dp))
-            Frise(s.miseAPlat(), hauteur = 24.dp)
         }
     }
 }
@@ -312,13 +348,19 @@ private fun Partie(s: Seance, type: TypePartie, vm: EditeurViewModel) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { vm.ajouterEtape(type) }) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Text("Étape", Modifier.padding(start = 4.dp))
+            FilledTonalButton(
+                onClick = { vm.ajouterEtape(type) },
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = Washi.sumi),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text("Étape", Modifier.padding(start = 6.dp))
             }
-            OutlinedButton(onClick = { vm.ajouterBloc(type) }) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Text("Bloc", Modifier.padding(start = 4.dp))
+            FilledTonalButton(
+                onClick = { vm.ajouterBloc(type) },
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = Washi.fujiPale, contentColor = Washi.sumi),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text("Bloc", Modifier.padding(start = 6.dp))
             }
         }
     }
@@ -347,19 +389,31 @@ private fun LigneEtape(
     dansBloc: Boolean = false,
 ) {
     var choixDuree by remember { mutableStateOf(false) }
-    Card(
+    Surface(
         Modifier.fillMaxWidth(),
-        colors = if (dansBloc) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface) else CardDefaults.cardColors(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = if (dansBloc) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             Poignee(poignee)
             SelecteurAllure(etape.allure, onChoix = { a -> onModifier { it.copy(allure = a) } })
             Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { choixDuree = true }) {
-                Text(Duree.chrono(etape.dureeSecondes), style = MaterialTheme.typography.titleMedium)
+            Surface(
+                onClick = { choixDuree = true },
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    Duree.chrono(etape.dureeSecondes),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
             }
             Spacer(Modifier.weight(1f))
-            IconButton(onClick = onSupprimer) { Icon(Icons.Default.Close, contentDescription = "Supprimer l'étape") }
+            IconButton(onClick = onSupprimer) {
+                Icon(Icons.Default.Close, contentDescription = "Supprimer l'étape", tint = MaterialTheme.colorScheme.outline)
+            }
         }
     }
     if (choixDuree) {
@@ -377,28 +431,38 @@ private fun LigneEtape(
 @Composable
 private fun CarteBloc(bloc: Bloc, poignee: Modifier, type: TypePartie, vm: EditeurViewModel, onSupprimer: () -> Unit) {
     var choixRepetitions by remember { mutableStateOf(false) }
-    Card(
+    Surface(
         Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        shape = MaterialTheme.shapes.large,
+        color = Washi.fujiPale,
     ) {
         Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Poignee(poignee)
-                Text("Bloc", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("Bloc", style = MaterialTheme.typography.titleMedium, color = Washi.fujiFonce)
                 Spacer(Modifier.weight(1f))
-                TextButton(
-                    onClick = { vm.repetitions(type, bloc.id, bloc.repetitions - 1) },
-                    enabled = bloc.repetitions > REPETITIONS_MIN,
-                ) { Text("−", style = MaterialTheme.typography.titleLarge) }
-                Box(Modifier.clickable { choixRepetitions = true }.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                    Text("${bloc.repetitions} ×", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { vm.repetitions(type, bloc.id, bloc.repetitions - 1) },
+                            enabled = bloc.repetitions > REPETITIONS_MIN,
+                            modifier = Modifier.size(40.dp),
+                        ) { Text("−", style = MaterialTheme.typography.titleLarge) }
+                        Box(Modifier.clickable { choixRepetitions = true }.padding(horizontal = 6.dp, vertical = 6.dp)) {
+                            Text("${bloc.repetitions} ×", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
+                        }
+                        IconButton(
+                            onClick = { vm.repetitions(type, bloc.id, bloc.repetitions + 1) },
+                            enabled = bloc.repetitions < REPETITIONS_MAX,
+                            modifier = Modifier.size(40.dp),
+                        ) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                    }
                 }
-                TextButton(
-                    onClick = { vm.repetitions(type, bloc.id, bloc.repetitions + 1) },
-                    enabled = bloc.repetitions < REPETITIONS_MAX,
-                ) { Text("+", style = MaterialTheme.typography.titleLarge) }
-                IconButton(onClick = onSupprimer) { Icon(Icons.Default.Close, contentDescription = "Supprimer le bloc") }
+                IconButton(onClick = onSupprimer) {
+                    Icon(Icons.Default.Close, contentDescription = "Supprimer le bloc", tint = Washi.fujiFonce)
+                }
             }
+            Spacer(Modifier.height(4.dp))
             ListeReordonnable(
                 elements = bloc.etapes,
                 cle = { it.id },
@@ -415,7 +479,10 @@ private fun CarteBloc(bloc: Bloc, poignee: Modifier, type: TypePartie, vm: Edite
                 )
             }
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { vm.ajouterEtapeBloc(type, bloc.id) }) {
+                TextButton(
+                    onClick = { vm.ajouterEtapeBloc(type, bloc.id) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Washi.fujiFonce),
+                ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Text("Étape dans le bloc", Modifier.padding(start = 4.dp))
                 }
@@ -423,7 +490,7 @@ private fun CarteBloc(bloc: Bloc, poignee: Modifier, type: TypePartie, vm: Edite
                 Text(
                     if (bloc.etapes.isEmpty()) "Bloc vide" else Duree.courte(bloc.dureeSecondes),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    color = Washi.fujiFonce,
                 )
             }
         }

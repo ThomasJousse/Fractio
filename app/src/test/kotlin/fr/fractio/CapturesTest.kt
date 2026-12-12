@@ -1,0 +1,147 @@
+package fr.fractio
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import fr.fractio.core.Allure
+import fr.fractio.core.Bloc
+import fr.fractio.core.Etape
+import fr.fractio.core.Programme
+import fr.fractio.core.Seance
+import fr.fractio.core.Sortie
+import fr.fractio.core.miseAPlat
+import fr.fractio.sortie.SortieEnDirect
+import fr.fractio.ui.EcranEditeur
+import fr.fractio.ui.EcranJournal
+import fr.fractio.ui.EcranReglages
+import fr.fractio.ui.EcranSeances
+import fr.fractio.ui.EcranSortie
+import fr.fractio.ui.ThemeFractio
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** Captures d'écran des principaux écrans, pour relire le rendu sans téléphone. */
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w400dp-h860dp-xhdpi")
+class CapturesTest {
+
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val appli: FractioAppli = ApplicationProvider.getApplicationContext()
+
+    private val fractionne = Seance(
+        nom = "Fractionné 6 × 1 min",
+        echauffement = listOf(Etape(dureeSecondes = 600, allure = Allure.FOOTING)),
+        corps = listOf(
+            Bloc(repetitions = 6, etapes = listOf(Etape(dureeSecondes = 60, allure = Allure.VITE), Etape(dureeSecondes = 60, allure = Allure.MARCHE))),
+            Etape(dureeSecondes = 180, allure = Allure.TEMPO),
+        ),
+        retourAuCalme = listOf(Etape(dureeSecondes = 300, allure = Allure.MARCHE)),
+    )
+    private val pyramide = Seance(
+        nom = "Pyramide du dimanche",
+        echauffement = listOf(Etape(dureeSecondes = 480, allure = Allure.FOOTING)),
+        corps = listOf(Bloc(repetitions = 3, etapes = listOf(Etape(dureeSecondes = 30, allure = Allure.SPRINT), Etape(dureeSecondes = 90, allure = Allure.FOOTING)))),
+        retourAuCalme = listOf(Etape(dureeSecondes = 300, allure = Allure.MARCHE)),
+    )
+    private val tempo = Seance(
+        nom = "Tempo long",
+        echauffement = listOf(Etape(dureeSecondes = 900, allure = Allure.FOOTING)),
+        corps = listOf(Etape(dureeSecondes = 1200, allure = Allure.TEMPO)),
+        retourAuCalme = listOf(Etape(dureeSecondes = 600, allure = Allure.MARCHE)),
+    )
+
+    private fun capturer(nom: String, contenu: @Composable () -> Unit) {
+        compose.setContent { ThemeFractio(contenu) }
+        compose.waitForIdle()
+        Thread.sleep(300)
+        compose.waitForIdle()
+        val image = compose.onRoot().captureToImage().asAndroidBitmap()
+        val dossier = File("build/captures").apply { mkdirs() }
+        File(dossier, "$nom.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun remplir() = runBlocking {
+        appli.depot.enregistrer(fractionne)
+        appli.depot.enregistrer(pyramide)
+        appli.depot.enregistrer(tempo)
+        val jour = 86_400_000L
+        val base = 1_765_000_000_000L
+        appli.depot.ajouterSortie(Sortie(debutEpochMs = base, nomSeance = fractionne.nom, terminee = true, dureeSecondes = 1860))
+        appli.depot.ajouterSortie(
+            Sortie(
+                debutEpochMs = base + 2 * jour,
+                nomSeance = pyramide.nom,
+                terminee = false,
+                etapeAtteinte = "Corps · étape 5 sur 8 · Sprint 3 / 3",
+                dureeSecondes = 1112,
+            ),
+        )
+        appli.depot.ajouterSortie(Sortie(debutEpochMs = base + 4 * jour, nomSeance = tempo.nom, terminee = true, dureeSecondes = 2700))
+    }
+
+    @Test
+    fun seances() {
+        remplir()
+        capturer("1-seances") { EcranSeances(onOuvrir = {}, onDemarrer = {}) }
+    }
+
+    @Test
+    fun seancesVide() = capturer("2-seances-vide") { EcranSeances(onOuvrir = {}, onDemarrer = {}) }
+
+    @Test
+    fun editeur() {
+        remplir()
+        capturer("3-editeur") { EcranEditeur(fractionne.id, 0, onRetour = {}, onDemarrer = {}) }
+    }
+
+    @Test
+    fun journal() {
+        remplir()
+        capturer("4-journal") { EcranJournal() }
+    }
+
+    @Test
+    fun reglages() = capturer("5-reglages") { EcranReglages() }
+
+    @Test
+    fun sortie() {
+        val p = Programme(fractionne.miseAPlat())
+        val t = 10_000L + 600_000L + 2 * 120_000L + 22_000L // Vite, 3 / 6
+        val vue = SortieEnDirect.Vue.EnCours(fractionne.nom, p.etatA(t), p.etapes[6], p.etapes.size, false)
+        capturer("6-sortie") { EcranSortie(vue, onFermer = {}) }
+    }
+
+    @Test
+    fun sortieMarche() {
+        val p = Programme(fractionne.miseAPlat())
+        val t = 10_000L + 600_000L + 2 * 120_000L + 75_000L
+        val vue = SortieEnDirect.Vue.EnCours(fractionne.nom, p.etatA(t), p.etapes[7], p.etapes.size, false)
+        capturer("7-sortie-marche") { EcranSortie(vue, onFermer = {}) }
+    }
+
+    @Test
+    fun compteARebours() {
+        val p = Programme(fractionne.miseAPlat())
+        val vue = SortieEnDirect.Vue.EnCours(fractionne.nom, p.etatA(3_400), p.etapes[0], p.etapes.size, false)
+        capturer("8-depart") { EcranSortie(vue, onFermer = {}) }
+    }
+
+    @Test
+    fun fin() {
+        val vue = SortieEnDirect.Vue.Finie(fractionne.nom, true, 1860, null)
+        capturer("9-fin") { EcranSortie(vue, onFermer = {}) }
+    }
+}
