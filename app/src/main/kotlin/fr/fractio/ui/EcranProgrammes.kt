@@ -49,6 +49,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +83,8 @@ import fr.fractio.core.miseAPlat
 
 private enum class SectionCatalogue { PLANS, CIRCUITS }
 
+@Composable
+@ReadOnlyComposable
 private fun Niveau.couleurs(): Triple<Color, Color, Color> = when (this) {
     Niveau.TRES_DEBUTANT -> Triple(Washi.matchaPale, Washi.matcha, Washi.matchaFonce)
     Niveau.DEBUTANT -> Triple(Washi.mizuPale, Washi.mizu, Washi.mizuFonce)
@@ -125,7 +128,7 @@ fun EcranProgrammes(
     }
 
     LazyColumn(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -347,7 +350,7 @@ private fun CartePlan(
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BadgeNiveau(plan.niveau)
-                Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.65f)) {
+                Surface(shape = RoundedCornerShape(50), color = Washi.voile) {
                     Text(
                         plan.frequence,
                         style = MaterialTheme.typography.labelMedium,
@@ -391,7 +394,7 @@ private fun CartePlan(
                 LinearProgressIndicator(
                     progress = { ratio },
                     color = vif,
-                    trackColor = Color.White.copy(alpha = 0.65f),
+                    trackColor = Washi.voile,
                     strokeCap = StrokeCap.Round,
                     drawStopIndicator = {},
                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
@@ -402,7 +405,7 @@ private fun CartePlan(
                 val etapesProchaine = remember(prochaine.seance.id) { prochaine.seance.miseAPlat() }
                 Surface(
                     shape = MaterialTheme.shapes.medium,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = Washi.voile,
                 ) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
@@ -587,7 +590,7 @@ fun EcranDetailPlan(
                         Seigaiha(
                             Modifier.matchParentSize(),
                             fond = pale,
-                            trait = Color.White.copy(alpha = 0.65f),
+                            trait = Washi.traitSeigaiha,
                             rayon = 22.dp,
                         )
                         Column(
@@ -621,7 +624,7 @@ fun EcranDetailPlan(
                             LinearProgressIndicator(
                                 progress = { ratio },
                                 color = vif,
-                                trackColor = Color.White.copy(alpha = 0.7f),
+                                trackColor = Washi.voile,
                                 strokeCap = StrokeCap.Round,
                                 drawStopIndicator = {},
                                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
@@ -630,7 +633,7 @@ fun EcranDetailPlan(
                             if (prochaine != null) {
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
-                                    color = Color.White.copy(alpha = 0.75f),
+                                    color = Washi.voile,
                                 ) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(12.dp),
@@ -806,7 +809,7 @@ private fun CarteSeancePlan(
                             Icon(
                                 Icons.Default.Check,
                                 contentDescription = "Marquer comme non faite",
-                                tint = Color.White,
+                                tint = MaterialTheme.colorScheme.onTertiary,
                                 modifier = Modifier.size(18.dp),
                             )
                         }

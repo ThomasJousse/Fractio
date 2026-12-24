@@ -6,9 +6,28 @@ import fr.fractio.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/** Préférence d'apparence de l'application. */
+enum class ModeTheme(val libelle: String) {
+    SYSTEME("Système"),
+    CLAIR("Clair"),
+    SOMBRE("Sombre"),
+}
+
 /** Réglages de l'appli, et sortie en cours (pour reprendre si Android relance le service). */
 class Reglages(context: Context) {
     private val prefs = context.getSharedPreferences("reglages", Context.MODE_PRIVATE)
+
+    private val _modeTheme = MutableStateFlow(
+        prefs.getString(CLE_THEME, null)?.let { nom -> ModeTheme.entries.firstOrNull { it.name == nom } }
+            ?: ModeTheme.SYSTEME,
+    )
+    /** Thème choisi par l'utilisateur (Système, Clair ou Sombre). */
+    val modeTheme: StateFlow<ModeTheme> = _modeTheme
+
+    fun changerModeTheme(mode: ModeTheme) {
+        _modeTheme.value = mode
+        prefs.edit { putString(CLE_THEME, mode.name) }
+    }
 
     private val _volume = MutableStateFlow(prefs.getFloat(CLE_VOLUME, 1f))
     /** Volume des annonces et des sons, de 0,2 à 1. */
@@ -83,6 +102,7 @@ class Reglages(context: Context) {
 
     companion object {
         const val VOLUME_MIN = 0.2f
+        private const val CLE_THEME = "mode_theme"
         private const val CLE_VOLUME = "volume_annonces"
         private const val CLE_JETON = "jeton_github"
         private const val CLE_BATTERIE = "batterie_proposee"

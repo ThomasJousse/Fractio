@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -42,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.core.Seance
+import fr.fractio.donnees.ModeTheme
 import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
@@ -63,13 +65,22 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Papier washi clair : icônes système sombres, quel que soit le thème du téléphone.
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
-        )
         setContent {
-            ThemeFractio { AppFractio() }
+            val mode by appli.reglages.modeTheme.collectAsStateWithLifecycle()
+            val sombre = when (mode) {
+                ModeTheme.SYSTEME -> isSystemInDarkTheme()
+                ModeTheme.CLAIR -> false
+                ModeTheme.SOMBRE -> true
+            }
+            LaunchedEffect(sombre) {
+                val style = if (sombre) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            ThemeFractio(sombre = sombre) { AppFractio() }
         }
     }
 }

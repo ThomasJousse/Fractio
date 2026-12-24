@@ -1,6 +1,7 @@
 package fr.fractio.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -59,7 +60,7 @@ fun EcranJournal(modifier: Modifier = Modifier) {
 
     val liste = journal
     LazyColumn(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

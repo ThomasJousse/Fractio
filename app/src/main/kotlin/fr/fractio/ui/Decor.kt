@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
@@ -73,14 +74,20 @@ fun Seigaiha(
     )
 }
 
-/** Petite estampe : soleil, mont Fuji enneigé et nuages. */
+/** Petite estampe : soleil (ou lune en mode sombre), mont Fuji enneigé et nuages. */
 @Composable
 fun EstampeFuji(modifier: Modifier = Modifier) {
+    val sombre = Washi.estSombre
+    val soleil = if (sombre) Color(0xFFEFAAB9) else Washi.sakura
+    val montagne = if (sombre) Color(0xFF4F7A8E) else Washi.mizu
+    val neigeCouleur = if (sombre) Color(0xFFEBE4DC) else Washi.papierClair
+    val nuages = if (sombre) Color(0xFF7B709E) else Washi.fuji
+    val sol = if (sombre) Color(0xFF4C6E49) else Washi.matcha
     Canvas(modifier) {
         val w = size.width
         val h = size.height
-        // Soleil
-        drawCircle(Washi.sakura, radius = h * 0.2f, center = Offset(w * 0.72f, h * 0.3f))
+        // Soleil / Lune
+        drawCircle(soleil, radius = h * 0.2f, center = Offset(w * 0.72f, h * 0.3f))
         // Montagne
         val mont = Path().apply {
             moveTo(w * 0.05f, h * 0.92f)
@@ -89,7 +96,7 @@ fun EstampeFuji(modifier: Modifier = Modifier) {
             lineTo(w * 0.95f, h * 0.92f)
             close()
         }
-        drawPath(mont, Washi.mizu)
+        drawPath(mont, montagne)
         // Neige
         val neige = Path().apply {
             moveTo(w * 0.40f, h * 0.30f)
@@ -103,18 +110,20 @@ fun EstampeFuji(modifier: Modifier = Modifier) {
             lineTo(w * 0.33f, h * 0.43f)
             close()
         }
-        drawPath(neige, Washi.papierClair)
+        drawPath(neige, neigeCouleur)
         // Nuages
         val trait = Stroke(width = h * 0.035f, cap = StrokeCap.Round)
-        drawLine(Washi.fuji, Offset(w * 0.12f, h * 0.55f), Offset(w * 0.32f, h * 0.55f), trait.width, StrokeCap.Round)
-        drawLine(Washi.fuji, Offset(w * 0.18f, h * 0.63f), Offset(w * 0.40f, h * 0.63f), trait.width, StrokeCap.Round)
-        drawLine(Washi.fuji, Offset(w * 0.66f, h * 0.68f), Offset(w * 0.88f, h * 0.68f), trait.width, StrokeCap.Round)
+        drawLine(nuages, Offset(w * 0.12f, h * 0.55f), Offset(w * 0.32f, h * 0.55f), trait.width, StrokeCap.Round)
+        drawLine(nuages, Offset(w * 0.18f, h * 0.63f), Offset(w * 0.40f, h * 0.63f), trait.width, StrokeCap.Round)
+        drawLine(nuages, Offset(w * 0.66f, h * 0.68f), Offset(w * 0.88f, h * 0.68f), trait.width, StrokeCap.Round)
         // Sol
-        drawRect(Washi.matcha, topLeft = Offset(0f, h * 0.9f), size = Size(w, h * 0.1f))
+        drawRect(sol, topLeft = Offset(0f, h * 0.9f), size = Size(w, h * 0.1f))
     }
 }
 
 /** Fond pastel stable pour une séance, d'après son identifiant. */
+@Composable
+@ReadOnlyComposable
 fun couleurPale(id: String): Color = Washi.pales[(id.hashCode() and 0x7fffffff) % Washi.pales.size]
 
 /** Bandeau d'en-tête : titre, sous-titre et vagues seigaiha. */
@@ -130,7 +139,7 @@ fun Bandeau(titre: String, sousTitre: String?, fond: Color, modifier: Modifier =
             Seigaiha(
                 Modifier.matchParentSize(),
                 fond = fond,
-                trait = Color.White.copy(alpha = 0.55f),
+                trait = Washi.traitSeigaiha,
                 rayon = 26.dp,
             )
             // Voile pour garder le texte lisible sur le motif.

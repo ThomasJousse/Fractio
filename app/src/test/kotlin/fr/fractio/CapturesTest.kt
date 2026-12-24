@@ -66,8 +66,8 @@ class CapturesTest {
         retourAuCalme = listOf(Etape(dureeSecondes = 600, allure = Allure.MARCHE)),
     )
 
-    private fun capturer(nom: String, contenu: @Composable () -> Unit) {
-        compose.setContent { ThemeFractio(contenu) }
+    private fun capturer(nom: String, sombre: Boolean = false, contenu: @Composable () -> Unit) {
+        compose.setContent { ThemeFractio(sombre = sombre, contenu = contenu) }
         compose.waitForIdle()
         Thread.sleep(300)
         compose.waitForIdle()
@@ -182,5 +182,34 @@ class CapturesTest {
         compose.runOnUiThread { vue.draw(Canvas(image)) }
         val dossier = File("build/captures").apply { mkdirs() }
         File(dossier, "12-circuits.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun seancesSombre() {
+        remplir()
+        capturer("13-seances-sombre", sombre = true) { EcranSeances(onOuvrir = {}, onDemarrer = {}) }
+    }
+
+    @Test
+    fun programmesSombre() {
+        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-1", faiteParJournal = false)
+        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-2", faiteParJournal = false)
+        capturer("14-programmes-sombre", sombre = true) {
+            EcranProgrammes(onOuvrirPlan = {}, onDemarrer = {}, onPersonnaliser = {})
+        }
+    }
+
+    @Test
+    fun sortieSombre() {
+        val p = Programme(fractionne.miseAPlat())
+        val t = 10_000L + 600_000L + 2 * 120_000L + 22_000L // Vite, 3 / 6
+        val vue = SortieEnDirect.Vue.EnCours(fractionne.nom, p.etatA(t), p.etapes[6], p.etapes.size, false)
+        capturer("15-sortie-sombre", sombre = true) { EcranSortie(vue, onFermer = {}) }
+    }
+
+    @Test
+    fun reglagesSombre() {
+        appli.reglages.changerModeTheme(fr.fractio.donnees.ModeTheme.SOMBRE)
+        capturer("16-reglages-sombre", sombre = true) { EcranReglages() }
     }
 }

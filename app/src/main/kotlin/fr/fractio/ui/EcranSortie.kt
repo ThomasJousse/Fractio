@@ -108,7 +108,7 @@ private fun Preparation(nom: String, onArreter: () -> Unit) {
 private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
     val etat = vue.etat
     val cible = when (etat) {
-        is Programme.Etat.EnCours -> etat.etape.allure.couleur
+        is Programme.Etat.EnCours -> etat.etape.allure.couleurFondSortie
         else -> Washi.papier
     }
     val fond by animateColorAsState(cible, tween(600), label = "fond")
@@ -117,7 +117,7 @@ private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
         Seigaiha(
             Modifier.fillMaxWidth().height(140.dp).align(Alignment.BottomCenter),
             fond = fond,
-            trait = Color.White.copy(alpha = 0.35f),
+            trait = Washi.traitSeigaiha,
             rayon = 28.dp,
         )
         Column(
@@ -131,14 +131,14 @@ private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
                 is Programme.Etat.Terminee -> Spacer(Modifier.weight(1f))
             }
             if (vue.enAppel) {
-                Etiquette("Appel en cours : sons coupés, le chrono continue", Color.White.copy(alpha = 0.6f))
+                Etiquette("Appel en cours : sons coupés, le chrono continue", Washi.voileSortie)
                 Spacer(Modifier.height(12.dp))
             }
             BoutonMaintenir(
                 "Maintenir pour arrêter",
                 onArreter,
                 Modifier.fillMaxWidth(),
-                fond = Color.White.copy(alpha = 0.55f),
+                fond = Washi.voileSortie,
                 remplissage = Washi.sumi.copy(alpha = 0.25f),
                 couleurTexte = Washi.sumi,
             )
@@ -213,14 +213,14 @@ private fun ColumnScope.CompteARebours(etat: Programme.Etat.CompteARebours, prem
 private fun ColumnScope.EtapeEnCours(etat: Programme.Etat.EnCours, vue: SortieEnDirect.Vue.EnCours) {
     val e = etat.etape
     Spacer(Modifier.height(8.dp))
-    Etiquette(e.partie.libelle, Color.White.copy(alpha = 0.55f))
+    Etiquette(e.partie.libelle, Washi.voileSortie)
     Spacer(Modifier.weight(1f))
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val cote = minOf(maxWidth * 0.9f, maxHeight * 0.88f, 380.dp)
         Anneau(
             progression = etat.restantEtapeMs / (e.dureeSecondes * 1000f),
-            couleur = Washi.sumi.copy(alpha = 0.75f),
-            piste = Color.White.copy(alpha = 0.45f),
+            couleur = if (Washi.estSombre) e.allure.couleurFrise else Washi.sumi.copy(alpha = 0.75f),
+            piste = Washi.voileSortie,
             modifier = Modifier.width(cote),
             epaisseur = 16.dp,
         ) {
@@ -258,14 +258,14 @@ private fun ColumnScope.EtapeEnCours(etat: Programme.Etat.EnCours, vue: SortieEn
     }
     vue.suivante?.let {
         Spacer(Modifier.height(12.dp))
-        Etiquette("Ensuite : ${it.allure.libelle} ${Duree.chrono(it.dureeSecondes)}", Color.White.copy(alpha = 0.55f))
+        Etiquette("Ensuite : ${it.allure.libelle} ${Duree.chrono(it.dureeSecondes)}", Washi.voileSortie)
     }
     Spacer(Modifier.height(16.dp))
 }
 
 @Composable
 private fun Pave(titre: String, valeur: String, modifier: Modifier = Modifier) {
-    Surface(modifier, shape = MaterialTheme.shapes.medium, color = Color.White.copy(alpha = 0.5f), contentColor = Washi.sumi) {
+    Surface(modifier, shape = MaterialTheme.shapes.medium, color = Washi.voileSortie, contentColor = Washi.sumi) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text(titre, style = MaterialTheme.typography.labelMedium, color = Washi.sumiDoux)
             Text(valeur, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)

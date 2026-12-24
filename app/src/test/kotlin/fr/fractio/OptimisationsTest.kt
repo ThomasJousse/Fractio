@@ -123,4 +123,14 @@ class OptimisationsTest {
         // Vérifie que le catalogue a bien une séance correspondante pour le smoke test
         assertNotNull(Catalogue.planParId("cat-plan-objectif-30"))
     }
+
+    @Test
+    fun `preference de theme persiste dans reglages`() {
+        assertEquals(fr.fractio.donnees.ModeTheme.SYSTEME, appli.reglages.modeTheme.value)
+        appli.reglages.changerModeTheme(fr.fractio.donnees.ModeTheme.SOMBRE)
+        assertEquals(fr.fractio.donnees.ModeTheme.SOMBRE, appli.reglages.modeTheme.value)
+        appli.reglages.changerModeTheme(fr.fractio.donnees.ModeTheme.CLAIR)
+        assertEquals(fr.fractio.donnees.ModeTheme.CLAIR, appli.reglages.modeTheme.value)
+        appli.reglages.changerModeTheme(fr.fractio.donnees.ModeTheme.SYSTEME)
+    }
 }

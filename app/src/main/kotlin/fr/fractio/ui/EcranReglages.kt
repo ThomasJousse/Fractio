@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -70,6 +72,7 @@ import fr.fractio.BuildConfig
 import fr.fractio.appli
 import fr.fractio.core.Allure
 import fr.fractio.core.Sauvegarde
+import fr.fractio.donnees.ModeTheme
 import fr.fractio.donnees.Reglages
 import fr.fractio.maj.MiseAJour
 import fr.fractio.sortie.LecteurAudio
@@ -84,9 +87,10 @@ fun EcranReglages(modifier: Modifier = Modifier) {
     Column(
         modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState()),
     ) {
-        Bandeau("Réglages", "Voix, batterie, sauvegarde", Washi.fujiPale, Modifier.fillMaxWidth())
+        Bandeau("Réglages", "Apparence, voix, batterie, sauvegarde", Washi.fujiPale, Modifier.fillMaxWidth())
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Contenu()
         }
@@ -95,6 +99,7 @@ fun EcranReglages(modifier: Modifier = Modifier) {
 
 @Composable
 private fun Contenu() {
+    SectionApparence()
     SectionAnnonces()
     SectionBatterie()
     SectionAutorisations()
@@ -108,10 +113,46 @@ private fun Contenu() {
 }
 
 @Composable
+private fun SectionApparence() {
+    val reglages = LocalContext.current.appli.reglages
+    val mode by reglages.modeTheme.collectAsStateWithLifecycle()
+    Section("Apparence") {
+        Text(
+            "Papier washi clair ou encre sumi sombre (plus doux pour courir de nuit).",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(50),
+            color = Washi.papierFonce,
+        ) {
+            Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (option in ModeTheme.entries) {
+                    val actif = mode == option
+                    Surface(
+                        onClick = { reglages.changerModeTheme(option) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(50),
+                        color = if (actif) Washi.sumi else Color.Transparent,
+                        contentColor = if (actif) Washi.papier else Washi.sumiDoux,
+                    ) {
+                        Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                            Text(option.libelle, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun Section(titre: String, contenu: @Composable ColumnScope.() -> Unit) {
     val (icone, pale, vif) = when (titre) {
+        "Apparence" -> Triple(Icons.Default.Edit, Washi.fujiPale, Washi.fujiFonce)
         "Annonces" -> Triple(Icons.Default.Notifications, Washi.sakuraPale, Washi.ume)
-        "Batterie" -> Triple(Icons.Default.Info, Washi.kuchinashiPale, Color(0xFFB0862A))
+        "Batterie" -> Triple(Icons.Default.Info, Washi.kuchinashiPale, Washi.kuchinashiFonce)
         "Autorisations" -> Triple(Icons.Default.Lock, Washi.mizuPale, Washi.mizuFonce)
         "Sauvegarde" -> Triple(Icons.Default.Share, Washi.matchaPale, Washi.matchaFonce)
         else -> Triple(Icons.Default.Refresh, Washi.fujiPale, Washi.fujiFonce)
@@ -172,7 +213,7 @@ private fun SectionAnnonces() {
             valueRange = Reglages.VOLUME_MIN..1f,
             colors = SliderDefaults.colors(
                 thumbColor = Washi.ume,
-                activeTrackColor = Washi.sakura,
+                activeTrackColor = if (Washi.estSombre) Washi.ume.copy(alpha = 0.65f) else Washi.sakura,
                 inactiveTrackColor = Washi.sakuraPale,
             ),
         )

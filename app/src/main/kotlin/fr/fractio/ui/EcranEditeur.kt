@@ -305,7 +305,7 @@ private fun Resume(s: Seance) {
             Seigaiha(
                 Modifier.matchParentSize(),
                 fond = Washi.sakuraPale,
-                trait = Color.White.copy(alpha = 0.7f),
+                trait = Washi.traitSeigaiha,
                 rayon = 20.dp,
             )
             Column(

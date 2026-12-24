@@ -83,6 +83,8 @@ fun Frise(etapes: List<EtapePlanifiee>, modifier: Modifier = Modifier, hauteur: 
     val total = etapes.lastOrNull()?.finSecondes ?: 0
     val vide = MaterialTheme.colorScheme.surfaceVariant
     val separateur = MaterialTheme.colorScheme.surfaceContainerLowest
+    val traitEtape = if (Washi.estSombre) Washi.papier.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.45f)
+    val couleurs = Allure.entries.associateWith { it.couleurFrise }
     Canvas(
         modifier
             .fillMaxWidth()
@@ -96,7 +98,7 @@ fun Frise(etapes: List<EtapePlanifiee>, modifier: Modifier = Modifier, hauteur: 
         val parSeconde = size.width / total
         for (e in etapes) {
             drawRect(
-                e.allure.couleur,
+                couleurs.getValue(e.allure),
                 topLeft = Offset(e.debutSecondes * parSeconde, 0f),
                 size = Size(e.dureeSecondes * parSeconde + 0.5f, size.height),
             )
@@ -108,7 +110,7 @@ fun Frise(etapes: List<EtapePlanifiee>, modifier: Modifier = Modifier, hauteur: 
             if (e.premiereDeLaPartie) {
                 drawRect(separateur, topLeft = Offset(x - 1.5.dp.toPx(), 0f), size = Size(3.dp.toPx(), size.height))
             } else if (e.dureeSecondes * parSeconde > 3.dp.toPx()) {
-                drawRect(Color.White.copy(alpha = 0.45f), topLeft = Offset(x - 0.5.dp.toPx(), 0f), size = Size(1.dp.toPx(), size.height))
+                drawRect(traitEtape, topLeft = Offset(x - 0.5.dp.toPx(), 0f), size = Size(1.dp.toPx(), size.height))
             }
         }
     }

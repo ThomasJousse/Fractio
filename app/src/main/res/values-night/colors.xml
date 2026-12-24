@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 墨 sumi : fond nocturne au lancement -->
+    <color name="fond">#FF1A171C</color>
+</resources>
