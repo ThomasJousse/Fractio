@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
@@ -75,15 +77,27 @@ class SortieService : Service() {
     private lateinit var notifications: NotificationManager
     private lateinit var powerManager: PowerManager
     private var derniereCleNotif: Any? = null
+    private val recepteurEcran = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            reveil?.complete(Unit)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         powerManager = getSystemService(PowerManager::class.java)
         detecteur = DetecteurAppel(this).also {
             it.demarrer { reveil?.complete(Unit) }
         }
+        ContextCompat.registerReceiver(
+            this,
+            recepteurEcran,
+            IntentFilter(Intent.ACTION_SCREEN_ON),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
             NotificationChannel(CANAL, "Sortie en cours", NotificationManager.IMPORTANCE_LOW).apply {
@@ -96,15 +110,19 @@ class SortieService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DEMARRER -> {
+                if (active != null || enDemarrage) return START_STICKY
                 val id = intent.getStringExtra(EXTRA_SEANCE)
                 derniereCleNotif = null
                 if (!passerAuPremierPlan(notification("Préparation…", null, null))) return START_NOT_STICKY
-                if (active == null && !enDemarrage && id != null) {
+                if (id != null) {
                     // Annule une éventuelle attente de fin de la sortie précédente.
                     jobFin?.cancel()
                     jobFin = null
                     sessionId++
                     demarrer(id, sessionId)
+                } else {
+                    arreterService()
+                    return START_NOT_STICKY
                 }
             }
             ACTION_ARRETER -> {
@@ -409,7 +427,7 @@ class SortieService : Service() {
     }
 
     private fun prendreVerrou(seance: Seance) {
-        if (verrou != null) return
+        relacherVerrou()
         verrou = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Fractio:sortie").apply {
             setReferenceCounted(false)
             // Garde-fou : jamais plus que la séance + 30 min.
@@ -423,6 +441,11 @@ class SortieService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
+        try {
+            unregisterReceiver(recepteurEcran)
+        } catch (_: IllegalArgumentException) {
+        }
         detecteur.arreter()
         boucle?.cancel()
         lecteur?.liberer()
@@ -434,6 +457,9 @@ class SortieService : Service() {
     }
 
     companion object {
+        @Volatile
+        private var instance: SortieService? = null
+
         private const val CANAL = "sortie"
         private const val ID_NOTIF = 1
         private const val ACTION_DEMARRER = "fr.fractio.DEMARRER"
@@ -458,6 +484,11 @@ class SortieService : Service() {
 
         fun arreter(context: Context) {
             context.startService(Intent(context, SortieService::class.java).setAction(ACTION_ARRETER))
+        }
+
+        /** Réveille immédiatement la boucle du chrono (ex. retour sur l'écran de sortie). */
+        fun reveiller() {
+            instance?.reveil?.complete(Unit)
         }
     }
 }

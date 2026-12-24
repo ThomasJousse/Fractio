@@ -61,8 +61,8 @@ import java.time.LocalTime
 fun EcranSeances(
     onOuvrir: (String) -> Unit,
     onDemarrer: (Seance) -> Unit,
-    onVoirProgrammes: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onVoirProgrammes: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val depot = context.appli.depot

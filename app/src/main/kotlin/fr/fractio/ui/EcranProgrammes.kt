@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -542,7 +543,7 @@ fun EcranDetailPlan(
 ) {
     val plan = remember(planId) { Catalogue.planParId(planId) }
     if (plan == null) {
-        onRetour()
+        LaunchedEffect(planId) { onRetour() }
         return
     }
     val context = LocalContext.current
@@ -553,7 +554,7 @@ fun EcranDetailPlan(
     val decochees by reglages.seancesDecochees.collectAsStateWithLifecycle()
     val nomsTermines = remember(journal) { journal.filter { it.terminee }.map { it.nomSeance }.toSet() }
     var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
-    var semainesForcees by remember { mutableStateOf<Map<Int, Boolean>>(emptyMap()) }
+    var semainesBascules by rememberSaveable { mutableStateOf(emptyList<Int>()) }
 
     val faites = plan.toutesLesSeances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
     val prochaine = plan.toutesLesSeances.firstOrNull { !estFaite(it.seance, nomsTermines, cochees, decochees) }
@@ -672,7 +673,7 @@ fun EcranDetailPlan(
                 val faitesSemaine = semaine.seances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
                 val terminee = faitesSemaine == semaine.seances.size
                 // Une semaine 100 % terminée est repliée par défaut, mais dépliable d'un appui.
-                val depliee = semainesForcees[semaine.numero] ?: !terminee
+                val depliee = if (semaine.numero in semainesBascules) terminee else !terminee
                 item(key = "semaine-${semaine.numero}") {
                     EnTeteSemaine(
                         semaine = semaine,
@@ -680,7 +681,13 @@ fun EcranDetailPlan(
                         depliee = depliee,
                         pale = pale,
                         vif = vif,
-                        onBasculer = { semainesForcees = semainesForcees + (semaine.numero to !depliee) },
+                        onBasculer = {
+                            semainesBascules = if (semaine.numero in semainesBascules) {
+                                semainesBascules - semaine.numero
+                            } else {
+                                semainesBascules + semaine.numero
+                            }
+                        },
                     )
                 }
                 if (depliee) {

@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -151,7 +152,17 @@ private fun SectionAnnonces() {
     val scope = rememberCoroutineScope()
     var lecteur by remember { mutableStateOf<LecteurAudio?>(null) }
     var voix by remember { mutableStateOf<Boolean?>(null) }
+    var testEnCours by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { lecteur?.liberer() } }
+
+    suspend fun obtenirLecteur(): LecteurAudio {
+        lecteur?.let { return it }
+        val l = LecteurAudio(context) { reglages.volume.value }
+        lecteur = l
+        l.preparer()
+        voix = l.voixFrancaise
+        return l
+    }
 
     Section("Annonces") {
         Text("Volume des annonces et des sons : ${(volume * 100).toInt()} %")
@@ -172,39 +183,43 @@ private fun SectionAnnonces() {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-                enabled = !SortieEnDirect.active,
+                enabled = !SortieEnDirect.active && !testEnCours,
                 onClick = {
+                    testEnCours = true
                     scope.launch {
-                        val l = lecteur ?: LecteurAudio(context) { reglages.volume.value }.also {
-                            lecteur = it
-                            it.preparer()
-                            voix = it.voixFrancaise
-                        }
-                        l.sequence(
-                            listOf(
-                                LecteurAudio.Morceau.Parole("Corps de séance"),
-                                LecteurAudio.Morceau.Son(Allure.VITE),
-                                LecteurAudio.Morceau.Parole("Vite, 1 minute, 3 sur 6"),
-                            ),
-                        )
-                        repeat(3) {
-                            kotlinx.coroutines.delay(1000)
-                            l.bip()
+                        try {
+                            val l = obtenirLecteur()
+                            l.sequence(
+                                listOf(
+                                    LecteurAudio.Morceau.Parole("Corps de séance"),
+                                    LecteurAudio.Morceau.Son(Allure.VITE),
+                                    LecteurAudio.Morceau.Parole("Vite, 1 minute, 3 sur 6"),
+                                ),
+                            )
+                            l.attendreSilence(10_000)
+                            repeat(3) {
+                                kotlinx.coroutines.delay(1000)
+                                l.bip()
+                            }
+                        } finally {
+                            testEnCours = false
                         }
                     }
                 },
             ) { Text("Tester la voix") }
             OutlinedButton(
-                enabled = !SortieEnDirect.active,
+                enabled = !SortieEnDirect.active && !testEnCours,
                 onClick = {
+                    testEnCours = true
                     scope.launch {
-                        val l = lecteur ?: LecteurAudio(context) { reglages.volume.value }.also {
-                            lecteur = it
-                            it.preparer()
-                            voix = it.voixFrancaise
-                        }
-                        for (a in Allure.entries) {
-                            l.sequence(listOf(LecteurAudio.Morceau.Son(a), LecteurAudio.Morceau.Parole(a.libelle)))
+                        try {
+                            val l = obtenirLecteur()
+                            for (a in Allure.entries) {
+                                l.sequence(listOf(LecteurAudio.Morceau.Son(a), LecteurAudio.Morceau.Parole(a.libelle)))
+                            }
+                            l.attendreSilence(15_000)
+                        } finally {
+                            testEnCours = false
                         }
                     }
                 },
@@ -249,9 +264,9 @@ private fun SectionBatterie() {
 private fun SectionAutorisations() {
     val context = LocalContext.current
     val retour = compteurRetours()
-    var demandes by remember { mutableStateOf(0) }
+    var demandes by remember { mutableIntStateOf(0) }
     val lanceur = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { demandes++ }
-    val notifs = remember(retour, demandes) { autorisee(context, Manifest.permission.POST_NOTIFICATIONS) }
+    val notifs = remember(retour, demandes) { notifsAutorisees(context) }
     val telephone = remember(retour, demandes) { autorisee(context, Manifest.permission.READ_PHONE_STATE) }
     Section("Autorisations") {
         Etat(notifs, "Notifications autorisées", "Notifications refusées : la sortie peut être coupée")
@@ -281,7 +296,9 @@ private fun SectionSauvegarde() {
             message = try {
                 val texte = depot.exporter(reglages)
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(texte.toByteArray()) }
+                    val flux = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: throw IllegalStateException("Impossible d'ouvrir le fichier en écriture.")
+                    flux.use { it.write(texte.toByteArray()) }
                 }
                 "Sauvegarde enregistrée."
             } catch (e: Exception) {
@@ -294,7 +311,9 @@ private fun SectionSauvegarde() {
         scope.launch {
             message = try {
                 val texte = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+                    val flux = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Impossible d'ouvrir le fichier en lecture.")
+                    flux.use { it.readBytes().decodeToString() }
                 }
                 val r = depot.importer(texte, reglages)
                 "Import réussi : ${r.seancesAjoutees} séance(s) ajoutée(s), ${r.seancesRemplacees} remplacée(s), " +
@@ -411,8 +430,11 @@ private fun SectionMiseAJour() {
     }
 }
 
+fun notifsAutorisees(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || autorisee(context, Manifest.permission.POST_NOTIFICATIONS)
+
 fun autorisee(context: Context, permission: String): Boolean {
-    if (permission == Manifest.permission.POST_NOTIFICATIONS && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && permission == "android.permission.POST_NOTIFICATIONS") return true
     return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }
 

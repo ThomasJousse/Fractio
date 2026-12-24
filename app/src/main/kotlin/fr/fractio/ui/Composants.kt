@@ -161,9 +161,9 @@ fun SelecteurAllure(allure: Allure, onChoix: (Allure) -> Unit, modifier: Modifie
 fun DialogueDuree(initiale: Int, onValider: (Int) -> Unit, onAnnuler: () -> Unit) {
     var minutes by remember { mutableStateOf((initiale / 60).toString()) }
     var secondes by remember { mutableStateOf((initiale % 60).toString().padStart(2, '0')) }
-    val m = minutes.toIntOrNull()
-    val s = secondes.toIntOrNull()
-    val total = if (m != null && s != null && s in 0..59) m * 60 + s else null
+    val m = if (minutes.isEmpty()) 0 else minutes.toIntOrNull()
+    val s = if (secondes.isEmpty()) 0 else secondes.toIntOrNull()
+    val total = if ((minutes.isNotEmpty() || secondes.isNotEmpty()) && m != null && s != null && s in 0..59) m * 60 + s else null
     val valide = total != null && total in DUREE_ETAPE_MIN..DUREE_ETAPE_MAX
     AlertDialog(
         onDismissRequest = onAnnuler,

@@ -32,6 +32,10 @@ object Sons {
 
     fun dureeMs(notes: List<Note>): Int = notes.sumOf { it.dureeMs + it.silenceApresMs }
 
+    /** Taille exacte en octets du fichier WAV produit par [wav]. */
+    fun tailleWavOctets(notes: List<Note>): Long =
+        44L + notes.sumOf { (it.dureeMs + it.silenceApresMs) * FREQUENCE_ECHANTILLONNAGE / 1000 }.toLong() * 2L
+
     fun wav(notes: List<Note>): ByteArray {
         val echantillons = ShortArray(notes.sumOf { (it.dureeMs + it.silenceApresMs) * FREQUENCE_ECHANTILLONNAGE / 1000 })
         var i = 0

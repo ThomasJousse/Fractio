@@ -98,7 +98,9 @@ class SauvegardeTest {
             val wav = Sons.wavAllure(a)
             assertEquals("RIFF", String(wav, 0, 4, Charsets.US_ASCII))
             assertTrue(wav.size > 44 + 1000)
+            assertEquals(Sons.tailleWavOctets(Sons.notes(a)), wav.size.toLong())
         }
+        assertEquals(Sons.tailleWavOctets(Sons.notesBip), Sons.wavBip().size.toLong())
         // Du plus grave au plus aigu
         val hauteurs = Allure.entries.map { Sons.notes(it).first().hz }
         assertEquals(hauteurs.sorted(), hauteurs)

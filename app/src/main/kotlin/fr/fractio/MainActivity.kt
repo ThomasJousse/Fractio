@@ -53,6 +53,7 @@ import fr.fractio.ui.EcranReglages
 import fr.fractio.ui.EcranSeances
 import fr.fractio.ui.EcranSortie
 import fr.fractio.ui.ThemeFractio
+import fr.fractio.ui.autorisee
 import fr.fractio.ui.autorisationsSortie
 import fr.fractio.ui.batterieExclue
 import fr.fractio.ui.demanderExclusionBatterie
@@ -106,15 +107,20 @@ private fun AppFractio() {
         }
     }
 
-    // Démarrer : on demande d'abord les autorisations utiles, puis on lance quoi qu'il arrive.
-    var aDemarrer by remember { mutableStateOf<Seance?>(null) }
+    // Démarrer : ne demande que les autorisations manquantes ; sinon lance directement.
+    var idADemarrer by rememberSaveable { mutableStateOf<String?>(null) }
     val autorisations = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        aDemarrer?.let { SortieService.demarrer(context, it.id) }
-        aDemarrer = null
+        idADemarrer?.let { SortieService.demarrer(context, it) }
+        idADemarrer = null
     }
     val demarrer: (Seance) -> Unit = { s ->
-        aDemarrer = s
-        autorisations.launch(autorisationsSortie())
+        val manquantes = autorisationsSortie().filterNot { autorisee(context, it) }
+        if (manquantes.isEmpty()) {
+            SortieService.demarrer(context, s.id)
+        } else if (idADemarrer == null) {
+            idADemarrer = s.id
+            autorisations.launch(manquantes.toTypedArray())
+        }
     }
 
     // Premier lancement : proposer l'exclusion de l'optimisation de batterie.

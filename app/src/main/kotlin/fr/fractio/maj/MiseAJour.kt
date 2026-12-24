@@ -62,10 +62,12 @@ object MiseAJour {
             ?.map { it.jsonObject }
             ?.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true }
             ?: throw Erreur("La version $tag ne contient pas d'APK.")
+        val urlApk = apk["url"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            ?: throw Erreur("Lien de téléchargement absent dans la version $tag.")
         return Version(
             code = numero,
             nom = release["name"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: tag,
-            urlApk = apk["url"]!!.jsonPrimitive.content,
+            urlApk = urlApk,
             taille = apk["size"]?.jsonPrimitive?.long ?: 0L,
         )
     }

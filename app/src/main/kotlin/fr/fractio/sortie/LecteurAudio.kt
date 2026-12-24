@@ -122,13 +122,24 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
         if (idBip != 0) return
         val fichiers = withContext(Dispatchers.IO) {
             val dossier = File(context.cacheDir, "sons").apply { mkdirs() }
-            val parAllure = Allure.entries.associateWith { allure ->
-                val f = File(dossier, "allure_${allure.name.lowercase()}_v$VERSION_SONS.wav")
-                if (!f.exists() || f.length() == 0L) f.writeBytes(Sons.wavAllure(allure))
-                f
+            fun fichierValide(nom: String, notes: List<Sons.Note>, contenu: () -> ByteArray): File {
+                val cible = File(dossier, nom)
+                val tailleAttendue = Sons.tailleWavOctets(notes)
+                if (cible.exists() && cible.length() == tailleAttendue) return cible
+                val tmp = File(dossier, "$nom.tmp")
+                tmp.writeBytes(contenu())
+                if (!tmp.renameTo(cible)) {
+                    cible.writeBytes(tmp.readBytes())
+                    tmp.delete()
+                }
+                return cible
             }
-            val bip = File(dossier, "bip_v$VERSION_SONS.wav")
-            if (!bip.exists() || bip.length() == 0L) bip.writeBytes(Sons.wavBip())
+            val parAllure = Allure.entries.associateWith { allure ->
+                fichierValide("allure_${allure.name.lowercase()}_v$VERSION_SONS.wav", Sons.notes(allure)) {
+                    Sons.wavAllure(allure)
+                }
+            }
+            val bip = fichierValide("bip_v$VERSION_SONS.wav", Sons.notesBip) { Sons.wavBip() }
             parAllure to bip
         }
         if (libere) return

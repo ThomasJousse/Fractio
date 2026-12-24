@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,11 +80,16 @@ import kotlinx.coroutines.launch
 class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : ViewModel() {
     private val _seance = MutableStateFlow<Seance?>(null)
     val seance: StateFlow<Seance?> = _seance
+    private val _chargee = MutableStateFlow(false)
+    val chargee: StateFlow<Boolean> = _chargee
     private var enregistrement: Job? = null
     private var modifiee = false
 
     init {
-        viewModelScope.launch { _seance.value = appli.depot.seance(seanceId) }
+        viewModelScope.launch {
+            _seance.value = appli.depot.seance(seanceId)
+            _chargee.value = true
+        }
     }
 
     private fun modifier(transformation: (Seance) -> Seance) {
@@ -214,9 +220,15 @@ fun EcranEditeur(
     // Une clé par ouverture : rouvrir l'éditeur relit toujours la séance enregistrée.
     val vm: EditeurViewModel = viewModel(key = "editeur-$seanceId-$ouverture") { EditeurViewModel(appli, seanceId) }
     val seance by vm.seance.collectAsStateWithLifecycle()
+    val chargee by vm.chargee.collectAsStateWithLifecycle()
     val retour = {
         vm.quitter()
         onRetour()
+    }
+
+    if (chargee && seance == null) {
+        LaunchedEffect(seanceId) { onRetour() }
+        return
     }
 
     BackHandler(onBack = retour)
@@ -335,13 +347,13 @@ private fun Partie(s: Seance, type: TypePartie, vm: EditeurViewModel) {
             when (element) {
                 is Etape -> LigneEtape(
                     etape = element,
-                    poignee = poignee,
+                    poignee = { Poignee(poignee) },
                     onModifier = { f -> vm.modifierEtape(type, element.id, f) },
                     onSupprimer = { vm.supprimer(type, element.id) },
                 )
                 is Bloc -> CarteBloc(
                     bloc = element,
-                    poignee = poignee,
+                    poignee = { Poignee(poignee) },
                     type = type,
                     vm = vm,
                     onSupprimer = { blocASupprimer = element },
@@ -384,7 +396,7 @@ private fun Partie(s: Seance, type: TypePartie, vm: EditeurViewModel) {
 @Composable
 private fun LigneEtape(
     etape: Etape,
-    poignee: Modifier,
+    poignee: @Composable () -> Unit,
     onModifier: ((Etape) -> Etape) -> Unit,
     onSupprimer: () -> Unit,
     dansBloc: Boolean = false,
@@ -397,7 +409,7 @@ private fun LigneEtape(
         border = if (dansBloc) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Poignee(poignee)
+            poignee()
             SelecteurAllure(etape.allure, onChoix = { a -> onModifier { it.copy(allure = a) } })
             Spacer(Modifier.width(8.dp))
             Surface(
@@ -430,7 +442,13 @@ private fun LigneEtape(
 }
 
 @Composable
-private fun CarteBloc(bloc: Bloc, poignee: Modifier, type: TypePartie, vm: EditeurViewModel, onSupprimer: () -> Unit) {
+private fun CarteBloc(
+    bloc: Bloc,
+    poignee: @Composable () -> Unit,
+    type: TypePartie,
+    vm: EditeurViewModel,
+    onSupprimer: () -> Unit,
+) {
     var choixRepetitions by remember { mutableStateOf(false) }
     Surface(
         Modifier.fillMaxWidth(),
@@ -439,7 +457,7 @@ private fun CarteBloc(bloc: Bloc, poignee: Modifier, type: TypePartie, vm: Edite
     ) {
         Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Poignee(poignee)
+                poignee()
                 Text("Bloc", style = MaterialTheme.typography.titleMedium, color = Washi.fujiFonce)
                 Spacer(Modifier.weight(1f))
                 Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
@@ -473,7 +491,7 @@ private fun CarteBloc(bloc: Bloc, poignee: Modifier, type: TypePartie, vm: Edite
             ) { etape, poigneeEtape, _ ->
                 LigneEtape(
                     etape = etape,
-                    poignee = poigneeEtape,
+                    poignee = { Poignee(poigneeEtape) },
                     onModifier = { f -> vm.modifierEtape(type, etape.id, f) },
                     onSupprimer = { vm.supprimerEtapeBloc(type, bloc.id, etape.id) },
                     dansBloc = true,

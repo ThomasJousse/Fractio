@@ -137,6 +137,6 @@ object Annonces {
 
     private fun restantes(secondes: Int): String {
         val texte = Duree.parlee(secondes)
-        return if (secondes == 1 || secondes == 60) "$texte restante" else "$texte restantes"
+        return if (secondes == 1 || secondes == 60 || secondes == 3600) "$texte restante" else "$texte restantes"
     }
 }

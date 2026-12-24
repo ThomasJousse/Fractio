@@ -165,6 +165,8 @@ class MoteurTest {
         assertEquals("Footing, 10 minutes", Annonces.etape(etapes[0]))
         assertEquals("Vite, 1 minute, 3 sur 6", Annonces.etape(etapes[5]))
         assertEquals("Mi-étape, 5 minutes restantes", Annonces.miEtape(300))
+        assertEquals("Mi-étape, 1 minute restante", Annonces.miEtape(60))
+        assertEquals("Mi-étape, 1 heure restante", Annonces.miEtape(3600))
         assertEquals("Séance terminée, 42 minutes", Annonces.fin(42 * 60))
         assertEquals("Départ dans 10 secondes", Annonces.depart())
         assertEquals("Corps de séance", Annonces.partie(TypePartie.CORPS))
