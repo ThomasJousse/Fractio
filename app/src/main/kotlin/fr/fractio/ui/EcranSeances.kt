@@ -32,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,6 +61,7 @@ import java.time.LocalTime
 fun EcranSeances(
     onOuvrir: (String) -> Unit,
     onDemarrer: (Seance) -> Unit,
+    onVoirProgrammes: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -113,7 +115,7 @@ fun EcranSeances(
             }
             when {
                 liste == null -> Unit
-                liste.isEmpty() -> item(key = "vide") { Vide() }
+                liste.isEmpty() -> item(key = "vide") { Vide(onVoirProgrammes) }
                 else -> items(liste, key = { it.id }) { seance ->
                     CarteSeance(
                         seance = seance,
@@ -151,7 +153,7 @@ private fun salutation(): String = when (LocalTime.now().hour) {
 }
 
 @Composable
-private fun Vide() {
+private fun Vide(onVoirProgrammes: (() -> Unit)? = null) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -165,11 +167,17 @@ private fun Vide() {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "Appuie sur « Nouvelle séance » pour monter la première, de l'échauffement au retour au calme.",
+            "Appuie sur « Nouvelle séance » pour monter la première, ou choisis un programme prêt à courir.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        if (onVoirProgrammes != null) {
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = onVoirProgrammes) {
+                Text("Découvrir les programmes")
+            }
+        }
     }
 }
 

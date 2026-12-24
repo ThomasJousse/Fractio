@@ -337,6 +337,7 @@ class SortieService : Service() {
             dureeSecondes = dureeSecondes,
         )
         appli.reglages.sortieEnCours = null
+        if (terminee) appli.reglages.reinitialiserDecoche(a.seance.id)
         SortieEnDirect.publier(SortieEnDirect.Vue.Finie(a.seance.nom, terminee, dureeSecondes, etapeAtteinte))
         if (!terminee) lecteur?.couper()
         scope.launch {

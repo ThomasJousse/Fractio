@@ -36,11 +36,48 @@ class Reglages(context: Context) {
         get() = prefs.getString(CLE_SORTIE, null)
         set(v) = prefs.edit(commit = true) { if (v == null) remove(CLE_SORTIE) else putString(CLE_SORTIE, v) }
 
+    private val _seancesCochees = MutableStateFlow(prefs.getStringSet(CLE_PROG_COCHEES, emptySet()).orEmpty().toSet())
+    /** Séances de programme cochées manuellement. */
+    val seancesCochees: StateFlow<Set<String>> = _seancesCochees
+
+    private val _seancesDecochees = MutableStateFlow(prefs.getStringSet(CLE_PROG_DECOCHEES, emptySet()).orEmpty().toSet())
+    /** Séances de programme présentes au journal mais décochées manuellement. */
+    val seancesDecochees: StateFlow<Set<String>> = _seancesDecochees
+
+    fun basculerSeanceProgramme(seanceId: String, faiteParJournal: Boolean) {
+        val cochees = _seancesCochees.value.toMutableSet()
+        val decochees = _seancesDecochees.value.toMutableSet()
+        val actuellementFaite = (seanceId in cochees) || (faiteParJournal && seanceId !in decochees)
+        if (actuellementFaite) {
+            cochees.remove(seanceId)
+            if (faiteParJournal) decochees.add(seanceId)
+        } else {
+            decochees.remove(seanceId)
+            if (!faiteParJournal) cochees.add(seanceId)
+        }
+        _seancesCochees.value = cochees.toSet()
+        _seancesDecochees.value = decochees.toSet()
+        prefs.edit {
+            putStringSet(CLE_PROG_COCHEES, cochees)
+            putStringSet(CLE_PROG_DECOCHEES, decochees)
+        }
+    }
+
+    /** Si l'utilisateur refait une séance qu'il avait décochée, elle repasse automatiquement en faite. */
+    fun reinitialiserDecoche(seanceId: String) {
+        if (seanceId !in _seancesDecochees.value) return
+        val decochees = _seancesDecochees.value - seanceId
+        _seancesDecochees.value = decochees
+        prefs.edit { putStringSet(CLE_PROG_DECOCHEES, decochees) }
+    }
+
     companion object {
         const val VOLUME_MIN = 0.2f
         private const val CLE_VOLUME = "volume_annonces"
         private const val CLE_JETON = "jeton_github"
         private const val CLE_BATTERIE = "batterie_proposee"
         private const val CLE_SORTIE = "sortie_en_cours"
+        private const val CLE_PROG_COCHEES = "programme_seances_cochees"
+        private const val CLE_PROG_DECOCHEES = "programme_seances_decochees"
     }
 }

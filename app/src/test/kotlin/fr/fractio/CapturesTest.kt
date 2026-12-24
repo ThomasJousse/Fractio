@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
@@ -15,8 +17,10 @@ import fr.fractio.core.Seance
 import fr.fractio.core.Sortie
 import fr.fractio.core.miseAPlat
 import fr.fractio.sortie.SortieEnDirect
+import fr.fractio.ui.EcranDetailPlan
 import fr.fractio.ui.EcranEditeur
 import fr.fractio.ui.EcranJournal
+import fr.fractio.ui.EcranProgrammes
 import fr.fractio.ui.EcranReglages
 import fr.fractio.ui.EcranSeances
 import fr.fractio.ui.EcranSortie
@@ -145,5 +149,38 @@ class CapturesTest {
     fun fin() {
         val vue = SortieEnDirect.Vue.Finie(fractionne.nom, true, 1860, null)
         capturer("9-fin") { EcranSortie(vue, onFermer = {}) }
+    }
+
+    @Test
+    fun programmes() {
+        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-1", faiteParJournal = false)
+        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-2", faiteParJournal = false)
+        capturer("10-programmes") { EcranProgrammes(onOuvrirPlan = {}, onDemarrer = {}, onPersonnaliser = {}) }
+    }
+
+    @Test
+    fun detailPlan() {
+        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-1", faiteParJournal = false)
+        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-2", faiteParJournal = false)
+        capturer("11-detail-plan") {
+            EcranDetailPlan("cat-plan-premiers-pas", onRetour = {}, onDemarrer = {}, onPersonnaliser = {})
+        }
+    }
+
+    @Test
+    fun circuits() {
+        compose.setContent { ThemeFractio { EcranProgrammes(onOuvrirPlan = {}, onDemarrer = {}, onPersonnaliser = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithText("Circuits (", substring = true, useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Circuit Découverte 30/90", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        Thread.sleep(300)
+        compose.waitForIdle()
+        val vue = compose.activity.window.decorView
+        val image = Bitmap.createBitmap(vue.width, vue.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { vue.draw(Canvas(image)) }
+        val dossier = File("build/captures").apply { mkdirs() }
+        File(dossier, "12-circuits.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

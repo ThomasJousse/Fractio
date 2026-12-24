@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -34,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -43,8 +45,10 @@ import fr.fractio.core.Seance
 import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
+import fr.fractio.ui.EcranDetailPlan
 import fr.fractio.ui.EcranEditeur
 import fr.fractio.ui.EcranJournal
+import fr.fractio.ui.EcranProgrammes
 import fr.fractio.ui.EcranReglages
 import fr.fractio.ui.EcranSeances
 import fr.fractio.ui.EcranSortie
@@ -53,6 +57,7 @@ import fr.fractio.ui.autorisationsSortie
 import fr.fractio.ui.batterieExclue
 import fr.fractio.ui.demanderExclusionBatterie
 import fr.fractio.ui.ouvrir
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,19 +75,35 @@ class MainActivity : ComponentActivity() {
 
 private var voixVerifiee = false
 
-private enum class Onglet(val titre: String) { SEANCES("Séances"), JOURNAL("Journal"), REGLAGES("Réglages") }
+private enum class Onglet(val titre: String) {
+    SEANCES("Séances"),
+    PROGRAMMES("Programmes"),
+    JOURNAL("Journal"),
+    REGLAGES("Réglages"),
+}
 
 @Composable
 private fun AppFractio() {
     val context = LocalContext.current
     val reglages = context.appli.reglages
+    val depot = context.appli.depot
+    val scope = rememberCoroutineScope()
     val sortie by SortieEnDirect.vue.collectAsStateWithLifecycle()
     var onglet by rememberSaveable { mutableStateOf(Onglet.SEANCES) }
     var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
+    var planOuvert by rememberSaveable { mutableStateOf<String?>(null) }
     var ouvertures by rememberSaveable { mutableIntStateOf(0) }
     val ouvrirSeance: (String) -> Unit = { id ->
         ouvertures++
         seanceOuverte = id
+    }
+    val personnaliser: (Seance) -> Unit = { source ->
+        scope.launch {
+            val copie = depot.copierDepuisCatalogue(source)
+            planOuvert = null
+            onglet = Onglet.SEANCES
+            ouvrirSeance(copie.id)
+        }
     }
 
     // Démarrer : on demande d'abord les autorisations utiles, puis on lance quoi qu'il arrive.
@@ -168,6 +189,16 @@ private fun AppFractio() {
         return
     }
 
+    planOuvert?.let { id ->
+        EcranDetailPlan(
+            planId = id,
+            onRetour = { planOuvert = null },
+            onDemarrer = demarrer,
+            onPersonnaliser = personnaliser,
+        )
+        return
+    }
+
     BackHandler(enabled = onglet != Onglet.SEANCES) { onglet = Onglet.SEANCES }
 
     Scaffold(
@@ -183,6 +214,7 @@ private fun AppFractio() {
                             Icon(
                                 when (o) {
                                     Onglet.SEANCES -> Icons.Default.PlayArrow
+                                    Onglet.PROGRAMMES -> Icons.Default.Star
                                     Onglet.JOURNAL -> Icons.AutoMirrored.Filled.List
                                     Onglet.REGLAGES -> Icons.Default.Settings
                                 },
@@ -204,7 +236,18 @@ private fun AppFractio() {
     ) { marges ->
         val m = Modifier.padding(marges)
         when (onglet) {
-            Onglet.SEANCES -> EcranSeances(onOuvrir = ouvrirSeance, onDemarrer = demarrer, modifier = m)
+            Onglet.SEANCES -> EcranSeances(
+                onOuvrir = ouvrirSeance,
+                onDemarrer = demarrer,
+                onVoirProgrammes = { onglet = Onglet.PROGRAMMES },
+                modifier = m,
+            )
+            Onglet.PROGRAMMES -> EcranProgrammes(
+                onOuvrirPlan = { planOuvert = it },
+                onDemarrer = demarrer,
+                onPersonnaliser = personnaliser,
+                modifier = m,
+            )
             Onglet.JOURNAL -> EcranJournal(m)
             Onglet.REGLAGES -> EcranReglages(m)
         }

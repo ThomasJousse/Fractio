@@ -3,6 +3,7 @@ package fr.fractio.donnees
 import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
+import fr.fractio.core.Catalogue
 import fr.fractio.core.FichierSauvegarde
 import fr.fractio.core.ResultatImport
 import fr.fractio.core.Sauvegarde
@@ -23,7 +24,7 @@ class Depot(context: Context) {
 
     fun suivreSeance(id: String): Flow<Seance?> = seanceDao.suivre(id).map { it?.versSeance() }
 
-    suspend fun seance(id: String): Seance? = seanceDao.parId(id)?.versSeance()
+    suspend fun seance(id: String): Seance? = seanceDao.parId(id)?.versSeance() ?: Catalogue.seanceParId(id)
 
     suspend fun enregistrer(seance: Seance) {
         val ordre = seanceDao.parId(seance.id)?.ordre ?: System.currentTimeMillis()
@@ -38,6 +39,17 @@ class Depot(context: Context) {
         var nom = "${source.nom} (copie)"
         var n = 2
         while (nom in noms) nom = "${source.nom} (copie $n)".also { n++ }
+        val copie = source.dupliquer(nom)
+        enregistrer(copie)
+        return copie
+    }
+
+    /** Copie une séance du catalogue dans « Mes séances » pour la personnaliser. */
+    suspend fun copierDepuisCatalogue(source: Seance): Seance {
+        val noms = seanceDao.liste().map { it.nom.trim().lowercase() }.toSet()
+        var nom = source.nom
+        var n = 2
+        while (nom.trim().lowercase() in noms) nom = "${source.nom} ($n)".also { n++ }
         val copie = source.dupliquer(nom)
         enregistrer(copie)
         return copie

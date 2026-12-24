@@ -1,11 +1,14 @@
 package fr.fractio
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
@@ -14,7 +17,7 @@ import org.robolectric.annotation.Config
 
 /** Parcours d'interface : créer une séance, y ajouter un bloc, revenir à la liste. */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w400dp-h860dp-xhdpi")
 class InterfaceTest {
 
     @get:Rule
@@ -26,10 +29,7 @@ class InterfaceTest {
         }
     }
 
-    @Test
-    fun `creer une seance avec un bloc`() {
-        // Premier lancement : proposition d'exclusion de la batterie, puis (dans le simulateur,
-        // sans voix française) l'avertissement sur la voix. On les ferme tous les deux.
+    private fun fermerDialoguesDemarrage() {
         attendreTexte("Plus tard")
         repeat(20) {
             val dialogues = compose.onAllNodesWithText("Plus tard", useUnmergedTree = true).fetchSemanticsNodes()
@@ -37,6 +37,13 @@ class InterfaceTest {
             compose.mainClock.advanceTimeBy(500)
             compose.waitForIdle()
         }
+    }
+
+    @Test
+    fun `creer une seance avec un bloc`() {
+        // Premier lancement : proposition d'exclusion de la batterie, puis (dans le simulateur,
+        // sans voix française) l'avertissement sur la voix. On les ferme tous les deux.
+        fermerDialoguesDemarrage()
 
         attendreTexte("Aucune séance", sousChaine = true)
         compose.onNodeWithText("Nouvelle séance", useUnmergedTree = true).performClick()
@@ -55,6 +62,38 @@ class InterfaceTest {
 
         compose.onNodeWithContentDescriptionRetour()
         attendreTexte("27 min · 14 étapes")
+    }
+
+    @Test
+    fun `parcourir les programmes et copier un circuit`() {
+        fermerDialoguesDemarrage()
+
+        attendreTexte("Programmes")
+        compose.onNodeWithText("Programmes", useUnmergedTree = true).performClick()
+
+        // Vue Plans : ouvrir « Premiers pas : 0 → 15 min »
+        attendreTexte("Premiers pas : 0 → 15 min")
+        compose.onNodeWithText("Premiers pas : 0 → 15 min", useUnmergedTree = true).performClick()
+        attendreTexte("Semaine 1 · Apprivoiser la foulée")
+        attendreTexte("0 / 12 séances terminées")
+
+        // Retour à la liste, bascule sur Circuits, déplier et copier un circuit
+        compose.onNodeWithContentDescriptionRetour()
+        attendreTexte("Circuits (", sousChaine = true)
+        compose.onNodeWithText("Circuits (", substring = true, useUnmergedTree = true).performClick()
+
+        // Faire défiler la liste verticale jusqu'au circuit puis jusqu'au bouton de copie
+        val liste = compose.onAllNodes(hasScrollAction())[0]
+        liste.performScrollToNode(hasText("Circuit Découverte 30/90"))
+        compose.onNodeWithText("Circuit Découverte 30/90", useUnmergedTree = true).performClick()
+        attendreTexte("Copier dans mes séances")
+        compose.onNodeWithText("Copier dans mes séances", useUnmergedTree = true).performClick()
+
+        // L'éditeur s'ouvre sur la copie, puis retour sur « Séances » où elle apparaît
+        attendreTexte("Nom de la séance")
+        attendreTexte("22:00")
+        compose.onNodeWithContentDescriptionRetour()
+        attendreTexte("Circuit Découverte 30/90")
     }
 
     private fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>.onNodeWithContentDescriptionRetour() {
