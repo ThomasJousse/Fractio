@@ -271,6 +271,7 @@ private fun SectionAutorisations() {
 private fun SectionSauvegarde() {
     val context = LocalContext.current
     val depot = context.appli.depot
+    val reglages = context.appli.reglages
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
 
@@ -278,7 +279,7 @@ private fun SectionSauvegarde() {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             message = try {
-                val texte = depot.exporter()
+                val texte = depot.exporter(reglages)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(texte.toByteArray()) }
                 }
@@ -295,7 +296,7 @@ private fun SectionSauvegarde() {
                 val texte = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
                 }
-                val r = depot.importer(texte)
+                val r = depot.importer(texte, reglages)
                 "Import réussi : ${r.seancesAjoutees} séance(s) ajoutée(s), ${r.seancesRemplacees} remplacée(s), " +
                     "${r.sortiesAjoutees.size} sortie(s) ajoutée(s) au journal."
             } catch (e: IllegalArgumentException) {

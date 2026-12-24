@@ -22,6 +22,7 @@ android {
         targetSdk = 35
         versionCode = codeVersion
         versionName = "1.0.$codeVersion"
+        resourceConfigurations += listOf("fr")
         buildConfigField("String", "DEPOT_GITHUB", "\"thomasjousse/fractio\"")
         // Jeton GitHub en lecture seule, facultatif, intégré au build pour les mises à jour.
         // Sinon il se saisit dans Réglages.
@@ -41,7 +42,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (cheminCle != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }

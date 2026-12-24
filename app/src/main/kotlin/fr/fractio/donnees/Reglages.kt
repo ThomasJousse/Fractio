@@ -71,6 +71,16 @@ class Reglages(context: Context) {
         prefs.edit { putStringSet(CLE_PROG_DECOCHEES, decochees) }
     }
 
+    /** Enregistre les coches/décoches fusionnées après un import de sauvegarde. */
+    fun appliquerProgressionProgramme(cochees: Set<String>, decochees: Set<String>) {
+        _seancesCochees.value = cochees.toSet()
+        _seancesDecochees.value = decochees.toSet()
+        prefs.edit {
+            putStringSet(CLE_PROG_COCHEES, cochees)
+            putStringSet(CLE_PROG_DECOCHEES, decochees)
+        }
+    }
+
     companion object {
         const val VOLUME_MIN = 0.2f
         private const val CLE_VOLUME = "volume_annonces"

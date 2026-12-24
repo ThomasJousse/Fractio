@@ -65,6 +65,34 @@ class SauvegardeTest {
     }
 
     @Test
+    fun `progression manuelle des programmes sauvegardee et retrocompatible`() {
+        val ancienJson = """{"format":"fractio","version":1,"exporteLeEpochMs":1,"seances":[],"journal":[]}"""
+        val relu = Sauvegarde.lire(ancienJson)
+        assertEquals(emptySet(), relu.seancesCochees)
+        assertEquals(emptySet(), relu.seancesDecochees)
+
+        val avecCoches = FichierSauvegarde(
+            exporteLeEpochMs = 2L,
+            seances = emptyList(),
+            journal = emptyList(),
+            seancesCochees = setOf("cat-plan-premiers-pas-s1-1"),
+            seancesDecochees = setOf("cat-plan-premiers-pas-s1-2"),
+        )
+        val texte = Sauvegarde.ecrire(avecCoches)
+        assertEquals(avecCoches, Sauvegarde.lire(texte))
+
+        val fusion = Sauvegarde.fusionner(
+            seancesExistantes = emptyList(),
+            journalExistant = emptyList(),
+            importe = avecCoches,
+            seancesCocheesExistantes = setOf("cat-plan-premiers-pas-s1-2"),
+            seancesDecocheesExistantes = setOf("cat-plan-premiers-pas-s1-3"),
+        )
+        assertEquals(setOf("cat-plan-premiers-pas-s1-1", "cat-plan-premiers-pas-s1-2"), fusion.seancesCochees)
+        assertEquals(setOf("cat-plan-premiers-pas-s1-3"), fusion.seancesDecochees)
+    }
+
+    @Test
     fun `sons wav valides`() {
         for (a in Allure.entries) {
             val wav = Sons.wavAllure(a)

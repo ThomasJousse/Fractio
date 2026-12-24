@@ -5,26 +5,47 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
+import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 
 /**
  * Sait si un appel est en cours : appel téléphonique (sonnerie comprise) ou appel
- * d'appli (WhatsApp…). Interrogé à chaque tour du chrono, sans écouteur à gérer.
+ * d'appli (WhatsApp…). Sur Android 12+, utilise les écouteurs système réactifs
+ * (zéro polling IPC) ; sur Android 10–11, interroge directement le système.
  */
 class DetecteurAppel(private val context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val telephonie = context.getSystemService(TelephonyManager::class.java)
 
-    fun enAppel(): Boolean {
-        val mode = audio.mode
-        if (mode == AudioManager.MODE_IN_CALL ||
-            mode == AudioManager.MODE_IN_COMMUNICATION ||
-            mode == AudioManager.MODE_RINGTONE ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING)
-        ) {
-            return true
+    @Volatile
+    private var etatTelephone = TelephonyManager.CALL_STATE_IDLE
+    private var ecouteTelephoneActive = false
+    private var callbackTelephone: Any? = null
+    private var ecouteModeAudio: Any? = null
+
+    /** Vrai si les changements d'appel réveillent immédiatement le service via écouteurs système. */
+    val reactif: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && ecouteModeAudio != null
+
+    /** Enregistre les écouteurs système (à appeler dans onCreate du service). */
+    fun demarrer(onChangement: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            demarrerApi31(onChangement)
         }
+    }
+
+    /** Libère les écouteurs système (à appeler dans onDestroy du service). */
+    fun arreter() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arreterApi31()
+        }
+    }
+
+    fun enAppel(): Boolean {
+        if (estModeAppel(audio.mode)) return true
+        if (ecouteTelephoneActive) return etatTelephone != TelephonyManager.CALL_STATE_IDLE
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
             return false
         }
@@ -34,5 +55,57 @@ class DetecteurAppel(private val context: Context) {
         } catch (e: SecurityException) {
             false
         }
+    }
+
+    private fun estModeAppel(mode: Int): Boolean =
+        mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION ||
+            mode == AudioManager.MODE_RINGTONE ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING)
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun demarrerApi31(onChangement: () -> Unit) {
+        val executeur = context.mainExecutor
+        val listenerMode = AudioManager.OnModeChangedListener { onChangement() }
+        try {
+            audio.addOnModeChangedListener(executeur, listenerMode)
+            ecouteModeAudio = listenerMode
+        } catch (_: Exception) {
+            // Repli sur la lecture directe de audio.mode
+        }
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+            val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                override fun onCallStateChanged(state: Int) {
+                    etatTelephone = state
+                    onChangement()
+                }
+            }
+            try {
+                telephonie.registerTelephonyCallback(executeur, cb)
+                callbackTelephone = cb
+                ecouteTelephoneActive = true
+            } catch (_: SecurityException) {
+                ecouteTelephoneActive = false
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun arreterApi31() {
+        (ecouteModeAudio as? AudioManager.OnModeChangedListener)?.let {
+            try {
+                audio.removeOnModeChangedListener(it)
+            } catch (_: Exception) {
+            }
+        }
+        ecouteModeAudio = null
+        (callbackTelephone as? TelephonyCallback)?.let {
+            try {
+                telephonie.unregisterTelephonyCallback(it)
+            } catch (_: Exception) {
+            }
+        }
+        callbackTelephone = null
+        ecouteTelephoneActive = false
     }
 }

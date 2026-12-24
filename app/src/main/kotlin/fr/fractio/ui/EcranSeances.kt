@@ -191,6 +191,7 @@ private fun CarteSeance(
     modifier: Modifier = Modifier,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val etapes = remember(seance) { seance.miseAPlat() }
     Card(
         modifier.fillMaxWidth().clickable(onClick = onOuvrir),
         shape = MaterialTheme.shapes.large,
@@ -233,7 +234,7 @@ private fun CarteSeance(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Frise(seance.miseAPlat(), Modifier.padding(end = 8.dp), hauteur = 14.dp)
+            Frise(etapes, Modifier.padding(end = 8.dp), hauteur = 14.dp)
         }
     }
 }

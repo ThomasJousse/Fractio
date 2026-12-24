@@ -26,16 +26,17 @@ import fr.fractio.core.Signal
 import fr.fractio.core.Sortie
 import fr.fractio.core.description
 import fr.fractio.core.miseAPlat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 
 /**
@@ -62,20 +63,27 @@ class SortieService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var boucle: Job? = null
+    private var jobFin: Job? = null
+    private var sessionId = 0L
     private var active: Active? = null
     private var enDemarrage = false
     private var arretDemande = false
     private var lecteur: LecteurAudio? = null
     private var verrou: PowerManager.WakeLock? = null
+    private var reveil: CompletableDeferred<Unit>? = null
     private lateinit var detecteur: DetecteurAppel
     private lateinit var notifications: NotificationManager
+    private lateinit var powerManager: PowerManager
     private var derniereCleNotif: Any? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        detecteur = DetecteurAppel(this)
+        powerManager = getSystemService(PowerManager::class.java)
+        detecteur = DetecteurAppel(this).also {
+            it.demarrer { reveil?.complete(Unit) }
+        }
         notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
             NotificationChannel(CANAL, "Sortie en cours", NotificationManager.IMPORTANCE_LOW).apply {
@@ -91,7 +99,13 @@ class SortieService : Service() {
                 val id = intent.getStringExtra(EXTRA_SEANCE)
                 derniereCleNotif = null
                 if (!passerAuPremierPlan(notification("Préparation…", null, null))) return START_NOT_STICKY
-                if (active == null && !enDemarrage && id != null) demarrer(id)
+                if (active == null && !enDemarrage && id != null) {
+                    // Annule une éventuelle attente de fin de la sortie précédente.
+                    jobFin?.cancel()
+                    jobFin = null
+                    sessionId++
+                    demarrer(id, sessionId)
+                }
             }
             ACTION_ARRETER -> {
                 when {
@@ -119,25 +133,30 @@ class SortieService : Service() {
         false
     }
 
-    private fun demarrer(seanceId: String) {
+    private fun demarrer(seanceId: String, idSession: Long) {
         enDemarrage = true
+        arretDemande = false
         scope.launch {
             val seance = appli.depot.seance(seanceId)
             if (seance == null || !seance.estJouable) {
                 enDemarrage = false
-                arreterService()
+                if (idSession == sessionId) arreterService()
                 return@launch
             }
             SortieEnDirect.publier(SortieEnDirect.Vue.Preparation(seance.nom))
             prendreVerrou(seance)
+            // Libère un éventuel ancien lecteur si une sortie venait juste de finir.
+            lecteur?.liberer()
             // La voix démarre avant le chrono : « Départ dans 10 secondes » part à l'heure.
             val audio = LecteurAudio(this@SortieService) { appli.reglages.volume.value }
             lecteur = audio
             audio.preparer()
-            if (arretDemande) {
+            if (arretDemande || idSession != sessionId) {
                 enDemarrage = false
-                SortieEnDirect.publier(SortieEnDirect.Vue.Aucune)
-                arreterService()
+                if (idSession == sessionId) {
+                    SortieEnDirect.publier(SortieEnDirect.Vue.Aucune)
+                    arreterService()
+                }
                 return@launch
             }
             val reprise = Reprise(seance, SystemClock.elapsedRealtime(), System.currentTimeMillis())
@@ -157,18 +176,36 @@ class SortieService : Service() {
         }
         val programme = Programme(reprise.seance.miseAPlat())
         val ecoule = SystemClock.elapsedRealtime() - reprise.departElapsedMs
-        // Redémarrage du téléphone (horloge remise à zéro) ou sortie déjà finie : on n'insiste pas.
+        // Redémarrage du téléphone (horloge remise à zéro) ou sortie trop ancienne : on n'insiste pas.
         if (ecoule < 0 || ecoule > programme.finMs + 60_000) {
             appli.reglages.sortieEnCours = null
             return false
         }
         if (!passerAuPremierPlan(notification("Reprise…", null, null))) return false
+        sessionId++
+        val idSession = sessionId
+        // Si la sortie s'est achevée pendant l'arrêt du processus, on l'enregistre tout de suite.
+        if (ecoule >= programme.finMs) {
+            active = Active(reprise.seance, programme, reprise.departElapsedMs, reprise.debutEpochMs)
+            terminer(terminee = true)
+            return true
+        }
         enDemarrage = true
+        arretDemande = false
         scope.launch {
             prendreVerrou(reprise.seance)
+            lecteur?.liberer()
             val audio = LecteurAudio(this@SortieService) { appli.reglages.volume.value }
             lecteur = audio
             audio.preparer()
+            if (arretDemande || idSession != sessionId) {
+                enDemarrage = false
+                if (idSession == sessionId) {
+                    SortieEnDirect.publier(SortieEnDirect.Vue.Aucune)
+                    arreterService()
+                }
+                return@launch
+            }
             lancer(reprise, depuisDebut = false)
             enDemarrage = false
         }
@@ -211,12 +248,22 @@ class SortieService : Service() {
                 }
             }
             publier(a, a.programme.etatA(t), enAppel)
-            if (fini) {
+            // Garde-fou : même si Signal.Fin a été dépassé lors d'une reprise, on termine proprement.
+            if (fini || t >= a.programme.finMs) {
                 terminer(terminee = true)
                 return
             }
-            val prochain = signaux.getOrNull(i)?.instantMs ?: (t + TOUR_MAX_MS)
-            delay((prochain - t).coerceIn(5, TOUR_MAX_MS))
+            val prochain = signaux.getOrNull(i)?.instantMs ?: a.programme.finMs
+            val plafond = when {
+                powerManager.isInteractive -> TOUR_ECRAN_ALLUME_MS
+                detecteur.reactif -> TOUR_ECRAN_ETEINT_REACTIF_MS
+                else -> TOUR_ECRAN_ETEINT_MS
+            }
+            val attente = (prochain - t).coerceIn(5, plafond)
+            val signalReveil = CompletableDeferred<Unit>()
+            reveil = signalReveil
+            withTimeoutOrNull(attente) { signalReveil.await() }
+            reveil = null
         }
     }
 
@@ -313,6 +360,7 @@ class SortieService : Service() {
         val a = active ?: return
         active = null
         boucle?.cancel()
+        val idSession = sessionId
         val t = ecoule(a)
         val etat = a.programme.etatA(t)
         val dureeSecondes = if (terminee) {
@@ -339,14 +387,15 @@ class SortieService : Service() {
         appli.reglages.sortieEnCours = null
         if (terminee) appli.reglages.reinitialiserDecoche(a.seance.id)
         SortieEnDirect.publier(SortieEnDirect.Vue.Finie(a.seance.nom, terminee, dureeSecondes, etapeAtteinte))
-        if (!terminee) lecteur?.couper()
-        scope.launch {
+        val audioFin = lecteur
+        if (!terminee) audioFin?.couper()
+        jobFin = scope.launch {
             withContext(NonCancellable) {
                 appli.depot.ajouterSortie(sortie)
                 // On laisse finir « Séance terminée, 42 minutes ».
-                if (terminee) lecteur?.attendreSilence(10_000)
+                if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             }
-            arreterService()
+            if (idSession == sessionId) arreterService()
         }
     }
 
@@ -361,8 +410,7 @@ class SortieService : Service() {
 
     private fun prendreVerrou(seance: Seance) {
         if (verrou != null) return
-        val pm = getSystemService(PowerManager::class.java)
-        verrou = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Fractio:sortie").apply {
+        verrou = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Fractio:sortie").apply {
             setReferenceCounted(false)
             // Garde-fou : jamais plus que la séance + 30 min.
             acquire((COMPTE_A_REBOURS_SECONDES + seance.dureeTotaleSecondes) * 1000L + 30 * 60_000L)
@@ -375,6 +423,7 @@ class SortieService : Service() {
     }
 
     override fun onDestroy() {
+        detecteur.arreter()
         boucle?.cancel()
         lecteur?.liberer()
         lecteur = null
@@ -393,7 +442,12 @@ class SortieService : Service() {
 
         /** Un signal en retard de plus que ça (téléphone figé, reprise) n'est plus joué. */
         private const val TOLERANCE_MS = 1_500L
-        private const val TOUR_MAX_MS = 250L
+        /** Cadence fluide écran allumé pour l'anneau et le chrono. */
+        private const val TOUR_ECRAN_ALLUME_MS = 250L
+        /** Cadence réduite écran éteint (Android 10–11, sans écouteurs réactifs). */
+        private const val TOUR_ECRAN_ETEINT_MS = 2_000L
+        /** Cadence ultra-basse écran éteint (Android 12+, réveil immédiat sur appel ou signal). */
+        private const val TOUR_ECRAN_ETEINT_REACTIF_MS = 10_000L
 
         fun demarrer(context: Context, seanceId: String) {
             val intent = Intent(context, SortieService::class.java)

@@ -212,7 +212,7 @@ private fun ColumnScope.EtapeEnCours(etat: Programme.Etat.EnCours, vue: SortieEn
     Etiquette(e.partie.libelle, Color.White.copy(alpha = 0.55f))
     Spacer(Modifier.weight(1f))
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val cote = minOf(maxWidth * 0.9f, 380.dp)
+        val cote = minOf(maxWidth * 0.9f, maxHeight * 0.88f, 380.dp)
         Anneau(
             progression = etat.restantEtapeMs / (e.dureeSecondes * 1000f),
             couleur = Washi.sumi.copy(alpha = 0.75f),

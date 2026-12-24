@@ -9,18 +9,31 @@ import fr.fractio.core.ResultatImport
 import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
 import fr.fractio.core.Sortie
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 
-/** Accès aux séances et au journal. */
-class Depot(context: Context) {
+/** Accès aux séances et au journal, avec flux partagés pour éviter les flashs entre onglets. */
+class Depot(
+    context: Context,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+) {
     private val base = Room.databaseBuilder(context, BaseFractio::class.java, "fractio.db").build()
     private val seanceDao = base.seances()
     private val sortieDao = base.sorties()
 
-    val seances: Flow<List<Seance>> = seanceDao.toutes().map { liste -> liste.mapNotNull { it.versSeance() } }
+    val seances: SharedFlow<List<Seance>> = seanceDao.toutes()
+        .map { liste -> liste.mapNotNull { it.versSeance() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(30_000), replay = 1)
 
-    val journal: Flow<List<Sortie>> = sortieDao.toutes().map { liste -> liste.map { it.versSortie() } }
+    val journal: SharedFlow<List<Sortie>> = sortieDao.toutes()
+        .map { liste -> liste.map { it.versSortie() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(30_000), replay = 1)
 
     fun suivreSeance(id: String): Flow<Seance?> = seanceDao.suivre(id).map { it?.versSeance() }
 
@@ -59,27 +72,33 @@ class Depot(context: Context) {
 
     suspend fun supprimerSortie(id: String) = sortieDao.supprimer(id)
 
-    suspend fun exporter(): String = Sauvegarde.ecrire(
+    suspend fun exporter(reglages: Reglages? = null): String = Sauvegarde.ecrire(
         FichierSauvegarde(
             exporteLeEpochMs = System.currentTimeMillis(),
             seances = seanceDao.liste().mapNotNull { it.versSeance() },
             journal = sortieDao.liste().map { it.versSortie() },
+            seancesCochees = reglages?.seancesCochees?.value ?: emptySet(),
+            seancesDecochees = reglages?.seancesDecochees?.value ?: emptySet(),
         ),
     )
 
     /** Importe un fichier de sauvegarde ; lève IllegalArgumentException si le fichier n'est pas valable. */
-    suspend fun importer(texte: String): ResultatImport {
+    suspend fun importer(texte: String, reglages: Reglages? = null): ResultatImport {
         val fichier = Sauvegarde.lire(texte)
-        return base.withTransaction {
-            val resultat = Sauvegarde.fusionner(
+        val resultat = base.withTransaction {
+            val fusion = Sauvegarde.fusionner(
                 seanceDao.liste().mapNotNull { it.versSeance() },
                 sortieDao.liste().map { it.versSortie() },
                 fichier,
+                seancesCocheesExistantes = reglages?.seancesCochees?.value ?: emptySet(),
+                seancesDecocheesExistantes = reglages?.seancesDecochees?.value ?: emptySet(),
             )
-            resultat.seancesAEnregistrer.forEach { enregistrer(it) }
-            resultat.sortiesAjoutees.forEach { ajouterSortie(it) }
-            resultat
+            fusion.seancesAEnregistrer.forEach { enregistrer(it) }
+            fusion.sortiesAjoutees.forEach { ajouterSortie(it) }
+            fusion
         }
+        reglages?.appliquerProgressionProgramme(resultat.seancesCochees, resultat.seancesDecochees)
+        return resultat
     }
 
     private fun SeanceEntite.versSeance(): Seance? = try {

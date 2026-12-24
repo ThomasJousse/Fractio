@@ -73,10 +73,17 @@ class SortieServiceTest {
         return journal()
     }
 
+    private fun attendreEnCours() {
+        repeat(40) {
+            if (SortieEnDirect.vue.value is SortieEnDirect.Vue.EnCours) return
+            avancer(1)
+        }
+    }
+
     @Test
     fun `sortie complete notee terminee`() {
         demarrer()
-        avancer(3)
+        attendreEnCours()
         val vue = SortieEnDirect.vue.value
         assertTrue("vue = $vue", vue is SortieEnDirect.Vue.EnCours)
         avancer(40)
@@ -92,12 +99,13 @@ class SortieServiceTest {
         assertTrue("dits = $dits", "Corps de séance" in dits)
         assertTrue("dits = $dits", "Vite, 5 secondes, 1 sur 2" in dits)
         assertTrue(appli.reglages.sortieEnCours == null)
+        SortieEnDirect.acquitter()
     }
 
     @Test
     fun `arret en cours note l'etape atteinte`() {
         val service = demarrer()
-        avancer(5)
+        attendreEnCours()
         assertTrue(SortieEnDirect.vue.value is SortieEnDirect.Vue.EnCours)
         // Laisse passer le compte à rebours et la 1re étape (5 s) : on est dans « Marche 1 / 2 ».
         val etat = SortieEnDirect.vue.value as SortieEnDirect.Vue.EnCours

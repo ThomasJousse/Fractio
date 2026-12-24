@@ -398,6 +398,7 @@ private fun CartePlan(
             }
 
             if (prochaine != null) {
+                val etapesProchaine = remember(prochaine.seance.id) { prochaine.seance.miseAPlat() }
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = Color.White.copy(alpha = 0.6f),
@@ -413,7 +414,7 @@ private fun CartePlan(
                             style = MaterialTheme.typography.bodySmall,
                             color = Washi.sumiDoux,
                         )
-                        Frise(prochaine.seance.miseAPlat(), hauteur = 10.dp)
+                        Frise(etapesProchaine, hauteur = 10.dp)
                     }
                 }
             }
@@ -552,6 +553,7 @@ fun EcranDetailPlan(
     val decochees by reglages.seancesDecochees.collectAsStateWithLifecycle()
     val nomsTermines = remember(journal) { journal.filter { it.terminee }.map { it.nomSeance }.toSet() }
     var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
+    var semainesForcees by remember { mutableStateOf<Map<Int, Boolean>>(emptyMap()) }
 
     val faites = plan.toutesLesSeances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
     val prochaine = plan.toutesLesSeances.firstOrNull { !estFaite(it.seance, nomsTermines, cochees, decochees) }
@@ -667,24 +669,36 @@ fun EcranDetailPlan(
             }
 
             for (semaine in plan.semaines) {
+                val faitesSemaine = semaine.seances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
+                val terminee = faitesSemaine == semaine.seances.size
+                // Une semaine 100 % terminée est repliée par défaut, mais dépliable d'un appui.
+                val depliee = semainesForcees[semaine.numero] ?: !terminee
                 item(key = "semaine-${semaine.numero}") {
-                    val faitesSemaine = semaine.seances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
-                    EnTeteSemaine(semaine, faitesSemaine, pale, vif)
-                }
-                items(semaine.seances, key = { it.seance.id }) { sp ->
-                    val faiteParJournal = sp.seance.nom in nomsTermines
-                    val faite = estFaite(sp.seance, nomsTermines, cochees, decochees)
-                    val ouverte = seanceOuverte == sp.seance.id
-                    CarteSeancePlan(
-                        seancePlan = sp,
-                        faite = faite,
-                        estProchaine = prochaine?.seance?.id == sp.seance.id,
-                        ouverte = ouverte,
-                        onBasculerDetail = { seanceOuverte = if (ouverte) null else sp.seance.id },
-                        onBasculerFaite = { reglages.basculerSeanceProgramme(sp.seance.id, faiteParJournal) },
-                        onDemarrer = { onDemarrer(sp.seance) },
-                        onPersonnaliser = { onPersonnaliser(sp.seance) },
+                    EnTeteSemaine(
+                        semaine = semaine,
+                        faites = faitesSemaine,
+                        depliee = depliee,
+                        pale = pale,
+                        vif = vif,
+                        onBasculer = { semainesForcees = semainesForcees + (semaine.numero to !depliee) },
                     )
+                }
+                if (depliee) {
+                    items(semaine.seances, key = { it.seance.id }) { sp ->
+                        val faiteParJournal = sp.seance.nom in nomsTermines
+                        val faite = estFaite(sp.seance, nomsTermines, cochees, decochees)
+                        val ouverte = seanceOuverte == sp.seance.id
+                        CarteSeancePlan(
+                            seancePlan = sp,
+                            faite = faite,
+                            estProchaine = prochaine?.seance?.id == sp.seance.id,
+                            ouverte = ouverte,
+                            onBasculerDetail = { seanceOuverte = if (ouverte) null else sp.seance.id },
+                            onBasculerFaite = { reglages.basculerSeanceProgramme(sp.seance.id, faiteParJournal) },
+                            onDemarrer = { onDemarrer(sp.seance) },
+                            onPersonnaliser = { onPersonnaliser(sp.seance) },
+                        )
+                    }
                 }
             }
         }
@@ -692,33 +706,55 @@ fun EcranDetailPlan(
 }
 
 @Composable
-private fun EnTeteSemaine(semaine: SemainePlan, faites: Int, pale: Color, vif: Color) {
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(34.dp).clip(CircleShape).background(pale), contentAlignment = Alignment.Center) {
-                Text("S${semaine.numero}", color = vif, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelLarge)
-            }
-            Spacer(Modifier.width(12.dp))
-            Text(
-                "Semaine ${semaine.numero} · ${semaine.titre}",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Surface(shape = RoundedCornerShape(50), color = if (faites == semaine.seances.size) Washi.matchaPale else Washi.papierFonce) {
+private fun EnTeteSemaine(
+    semaine: SemainePlan,
+    faites: Int,
+    depliee: Boolean,
+    pale: Color,
+    vif: Color,
+    onBasculer: () -> Unit,
+) {
+    Surface(
+        onClick = onBasculer,
+        shape = MaterialTheme.shapes.medium,
+        color = Color.Transparent,
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+    ) {
+        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(pale), contentAlignment = Alignment.Center) {
+                    Text("S${semaine.numero}", color = vif, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(Modifier.width(12.dp))
                 Text(
-                    "$faites / ${semaine.seances.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (faites == semaine.seances.size) Washi.matchaFonce else Washi.sumiDoux,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    "Semaine ${semaine.numero} · ${semaine.titre}",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(shape = RoundedCornerShape(50), color = if (faites == semaine.seances.size) Washi.matchaPale else Washi.papierFonce) {
+                    Text(
+                        "$faites / ${semaine.seances.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (faites == semaine.seances.size) Washi.matchaFonce else Washi.sumiDoux,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (depliee) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (depliee) "Replier la semaine" else "Déplier la semaine",
+                    tint = Washi.sumiDoux,
+                )
+            }
+            if (depliee) {
+                Text(
+                    semaine.conseil,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Washi.sumiDoux,
+                    modifier = Modifier.padding(start = 46.dp),
                 )
             }
         }
-        Text(
-            semaine.conseil,
-            style = MaterialTheme.typography.bodySmall,
-            color = Washi.sumiDoux,
-            modifier = Modifier.padding(start = 46.dp),
-        )
     }
 }
 

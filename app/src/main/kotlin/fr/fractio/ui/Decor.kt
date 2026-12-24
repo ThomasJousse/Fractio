@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -25,7 +26,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 青海波 seigaiha : vagues en écailles superposées, motif japonais traditionnel.
- * Dessiné en fond, en couleurs très douces.
+ * Géométrie mise en cache par taille et rayon via [drawWithCache] pour ne pas recalculer à chaque frame.
  */
 @Composable
 fun Seigaiha(
@@ -34,29 +35,42 @@ fun Seigaiha(
     trait: Color,
     rayon: Dp = 22.dp,
 ) {
-    Canvas(modifier.clipToBounds()) {
-        val r = rayon.toPx()
-        val epaisseur = Stroke(width = r * 0.07f)
-        val pasX = 2 * r
-        val pasY = r / 2
-        var ligne = 0
-        var y = 0f
-        while (y < size.height + r) {
-            var x = if (ligne % 2 == 0) 0f else r
-            x -= pasX
-            while (x < size.width + pasX) {
-                val c = Offset(x, y)
-                drawCircle(fond, r, c)
-                drawCircle(trait, r * 0.93f, c, style = epaisseur)
-                drawCircle(trait, r * 0.66f, c, style = epaisseur)
-                drawCircle(trait, r * 0.39f, c, style = epaisseur)
-                drawCircle(trait, r * 0.12f, c)
-                x += pasX
-            }
-            y += pasY
-            ligne++
-        }
-    }
+    Box(
+        modifier
+            .clipToBounds()
+            .drawWithCache {
+                val r = rayon.toPx()
+                val epaisseur = Stroke(width = r * 0.07f)
+                val r93 = r * 0.93f
+                val r66 = r * 0.66f
+                val r39 = r * 0.39f
+                val r12 = r * 0.12f
+                val pasX = 2 * r
+                val pasY = r / 2
+                val centres = ArrayList<Offset>()
+                var ligne = 0
+                var y = 0f
+                while (y < size.height + r) {
+                    var x = (if (ligne % 2 == 0) 0f else r) - pasX
+                    while (x < size.width + pasX) {
+                        centres.add(Offset(x, y))
+                        x += pasX
+                    }
+                    y += pasY
+                    ligne++
+                }
+                onDrawBehind {
+                    for (i in 0 until centres.size) {
+                        val c = centres[i]
+                        drawCircle(fond, r, c)
+                        drawCircle(trait, r93, c, style = epaisseur)
+                        drawCircle(trait, r66, c, style = epaisseur)
+                        drawCircle(trait, r39, c, style = epaisseur)
+                        drawCircle(trait, r12, c)
+                    }
+                }
+            },
+    )
 }
 
 /** Petite estampe : soleil, mont Fuji enneigé et nuages. */

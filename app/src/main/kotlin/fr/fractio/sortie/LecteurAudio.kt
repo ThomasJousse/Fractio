@@ -19,6 +19,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
@@ -49,10 +50,14 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
     private val soundPool = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attributs).build()
     private val idsAllure = mutableMapOf<Allure, Int>()
     private var idBip = 0
+    private var dernierStreamBip = 0
+    private var dernierStreamAllure = 0
 
     private var tts: TextToSpeech? = null
     private val paroles = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private var compteurParoles = 0
+    @Volatile
+    private var libere = false
 
     /** Vrai si la synthèse vocale parle français sur ce téléphone. */
     var voixFrancaise = false
@@ -75,13 +80,24 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
         }
     }
 
-    /** Charge les sons et démarre la voix (c'est aussi le préchauffage). Vrai si la voix est prête. */
+    /** Charge les sons (hors thread UI, avec cache disque) et préchauffe la voix. */
     suspend fun preparer(delaiMaxMs: Long = 4_000): Boolean {
+        if (libere) return false
         chargerSons()
+        if (libere) return false
         val pret = CompletableDeferred<Boolean>()
         val moteur = TextToSpeech(context.applicationContext) { statut -> pret.complete(statut == TextToSpeech.SUCCESS) }
+        if (libere) {
+            moteur.shutdown()
+            return false
+        }
         tts = moteur
         val ok = withTimeoutOrNull(delaiMaxMs) { pret.await() } ?: false
+        if (libere) {
+            moteur.shutdown()
+            tts = null
+            return false
+        }
         if (ok) {
             val langue = moteur.setLanguage(Locale.FRANCE)
             voixFrancaise = langue >= TextToSpeech.LANG_AVAILABLE
@@ -94,26 +110,38 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
                 override fun onError(id: String?, code: Int) = finParole(id)
                 override fun onStop(id: String?, interrompu: Boolean) = finParole(id)
             })
+            // Préchauffage silencieux du moteur TTS pour éviter toute latence sur la 1re annonce.
+            if (voixFrancaise) {
+                moteur.playSilentUtterance(1, TextToSpeech.QUEUE_FLUSH, "prechauffage")
+            }
         }
         return ok
     }
 
     private suspend fun chargerSons() {
         if (idBip != 0) return
-        val dossier = File(context.cacheDir, "sons").apply { mkdirs() }
-        val attendus = Allure.entries.size + 1
+        val fichiers = withContext(Dispatchers.IO) {
+            val dossier = File(context.cacheDir, "sons").apply { mkdirs() }
+            val parAllure = Allure.entries.associateWith { allure ->
+                val f = File(dossier, "allure_${allure.name.lowercase()}_v$VERSION_SONS.wav")
+                if (!f.exists() || f.length() == 0L) f.writeBytes(Sons.wavAllure(allure))
+                f
+            }
+            val bip = File(dossier, "bip_v$VERSION_SONS.wav")
+            if (!bip.exists() || bip.length() == 0L) bip.writeBytes(Sons.wavBip())
+            parAllure to bip
+        }
+        if (libere) return
+        val (parAllure, bip) = fichiers
+        val attendus = parAllure.size + 1
         val charges = AtomicInteger(0)
         val tousCharges = CompletableDeferred<Unit>()
         soundPool.setOnLoadCompleteListener { _, _, _ ->
             if (charges.incrementAndGet() >= attendus) tousCharges.complete(Unit)
         }
-        for (allure in Allure.entries) {
-            val f = File(dossier, "allure_${allure.name.lowercase()}.wav")
-            f.writeBytes(Sons.wavAllure(allure))
+        for ((allure, f) in parAllure) {
             idsAllure[allure] = soundPool.load(f.absolutePath, 1)
         }
-        val bip = File(dossier, "bip.wav")
-        bip.writeBytes(Sons.wavBip())
         idBip = soundPool.load(bip.absolutePath, 1)
         withTimeoutOrNull(3_000) { tousCharges.await() }
     }
@@ -124,7 +152,7 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
 
     /** Joue une suite de morceaux, après ceux déjà en attente. */
     fun sequence(morceaux: List<Morceau>) {
-        if (morceaux.isEmpty()) return
+        if (libere || morceaux.isEmpty()) return
         enFile.incrementAndGet()
         file.trySend(morceaux)
     }
@@ -133,10 +161,10 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
 
     /** Un bip du décompte, joué immédiatement. */
     fun bip() {
-        if (idBip == 0) return
+        if (libere || idBip == 0) return
         prendreFocus()
         val v = volume()
-        soundPool.play(idBip, v, v, 2, 0, 1f)
+        dernierStreamBip = soundPool.play(idBip, v, v, 2, 0, 1f)
         relacherBientot()
     }
 
@@ -147,7 +175,14 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
         tts?.stop()
         paroles.values.forEach { it.complete(Unit) }
         paroles.clear()
-        soundPool.autoPause()
+        if (dernierStreamBip != 0) {
+            soundPool.stop(dernierStreamBip)
+            dernierStreamBip = 0
+        }
+        if (dernierStreamAllure != 0) {
+            soundPool.stop(dernierStreamAllure)
+            dernierStreamAllure = 0
+        }
         relacherBientot()
     }
 
@@ -159,6 +194,7 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
     }
 
     fun liberer() {
+        libere = true
         couper()
         abandonnerFocus()
         scope.cancel()
@@ -168,6 +204,8 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
     }
 
     companion object {
+        private const val VERSION_SONS = 1
+
         /** Test au lancement : la synthèse vocale parle-t-elle français ? Null si on ne sait pas. */
         suspend fun voixFrancaiseDisponible(context: Context): Boolean? {
             val pret = CompletableDeferred<Boolean>()
@@ -190,13 +228,13 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
         prendreFocus()
         try {
             for (m in morceaux) {
-                if (generation != maGeneration) break
+                if (generation != maGeneration || libere) break
                 when (m) {
                     is Morceau.Parole -> parler(m.texte)
                     is Morceau.Son -> {
                         val id = idsAllure[m.allure] ?: continue
                         val v = volume()
-                        soundPool.play(id, v, v, 1, 0, 1f)
+                        dernierStreamAllure = soundPool.play(id, v, v, 1, 0, 1f)
                         delay(Sons.dureeMs(Sons.notes(m.allure)).toLong() + 120)
                     }
                 }
@@ -217,7 +255,9 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
             paroles.remove(id)
             return
         }
-        withTimeoutOrNull(12_000) { fini.await() }
+        // Délai court si la voix française n'est pas marquée disponible, pour ne jamais bloquer la file.
+        val delaiMax = if (voixFrancaise) 12_000L else 1_500L
+        withTimeoutOrNull(delaiMax) { fini.await() }
         paroles.remove(id)
     }
 

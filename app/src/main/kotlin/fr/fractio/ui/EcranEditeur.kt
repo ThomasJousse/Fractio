@@ -287,6 +287,7 @@ fun EcranEditeur(
 
 @Composable
 private fun Resume(s: Seance) {
+    val etapes = remember(s) { s.miseAPlat() }
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = Washi.sakuraPale) {
         Box {
             Seigaiha(
@@ -314,7 +315,7 @@ private fun Resume(s: Seance) {
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Frise(s.miseAPlat(), hauteur = 22.dp)
+                Frise(etapes, hauteur = 22.dp)
             }
         }
     }

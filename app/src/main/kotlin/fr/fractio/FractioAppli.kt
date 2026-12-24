@@ -18,8 +18,8 @@ class FractioAppli : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        depot = Depot(this)
         reglages = Reglages(this)
+        depot = Depot(this, scopeAppli)
     }
 }
 

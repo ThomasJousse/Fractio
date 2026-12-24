@@ -25,6 +25,8 @@ data class FichierSauvegarde(
     val exporteLeEpochMs: Long,
     val seances: List<Seance>,
     val journal: List<Sortie>,
+    val seancesCochees: Set<String> = emptySet(),
+    val seancesDecochees: Set<String> = emptySet(),
 ) {
     companion object {
         const val FORMAT = "fractio"
@@ -69,6 +71,8 @@ object Sauvegarde {
         seancesExistantes: List<Seance>,
         journalExistant: List<Sortie>,
         importe: FichierSauvegarde,
+        seancesCocheesExistantes: Set<String> = emptySet(),
+        seancesDecocheesExistantes: Set<String> = emptySet(),
     ): ResultatImport {
         val parNom = seancesExistantes.associateBy { cleNom(it.nom) }
         val idsPris = seancesExistantes.map { it.id }.toMutableSet()
@@ -97,7 +101,9 @@ object Sauvegarde {
             clesJournal += cle
             sortiesAjoutees += sortie
         }
-        return ResultatImport(aEnregistrer, remplacees, sortiesAjoutees)
+        val cochees = seancesCocheesExistantes + importe.seancesCochees
+        val decochees = (seancesDecocheesExistantes + importe.seancesDecochees) - cochees
+        return ResultatImport(aEnregistrer, remplacees, sortiesAjoutees, cochees, decochees)
     }
 
     private fun cleNom(nom: String) = nom.trim().lowercase()
@@ -107,6 +113,8 @@ data class ResultatImport(
     val seancesAEnregistrer: List<Seance>,
     val seancesRemplacees: Int,
     val sortiesAjoutees: List<Sortie>,
+    val seancesCochees: Set<String> = emptySet(),
+    val seancesDecochees: Set<String> = emptySet(),
 ) {
     val seancesAjoutees: Int get() = seancesAEnregistrer.size - seancesRemplacees
 }
