@@ -22,5 +22,14 @@
 -keep class fr.fractio.core.Seance { *; }
 -keep class fr.fractio.core.Sortie { *; }
 -keep class fr.fractio.core.FichierSauvegarde { *; }
+-keep class fr.fractio.core.PointGps { *; }
+-keep class fr.fractio.core.ProfilVitesses { *; }
+-keep class fr.fractio.core.DirectionVirage { *; }
+-keep class fr.fractio.core.InstructionGps { *; }
+-keep class fr.fractio.core.ParcoursBoucle { *; }
 
 -keep,includedescriptorclasses class fr.fractio.sortie.SortieService$Reprise** { *; }
+
+# osmdroid (carte OpenStreetMap)
+-dontwarn org.osmdroid.**
+-keep class org.osmdroid.** { *; }

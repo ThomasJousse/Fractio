@@ -11,7 +11,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
 import fr.fractio.core.Bloc
+import fr.fractio.core.DirectionVirage
 import fr.fractio.core.Etape
+import fr.fractio.core.EtatGuidage
+import fr.fractio.core.InstructionGps
+import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.PointGps
 import fr.fractio.core.Programme
 import fr.fractio.core.Seance
 import fr.fractio.core.Sortie
@@ -85,7 +90,15 @@ class CapturesTest {
         appli.depot.enregistrer(tempo)
         val jour = 86_400_000L
         val base = 1_765_000_000_000L
-        appli.depot.ajouterSortie(Sortie(debutEpochMs = base, nomSeance = fractionne.nom, terminee = true, dureeSecondes = 1860))
+        appli.depot.ajouterSortie(
+            Sortie(
+                debutEpochMs = base,
+                nomSeance = fractionne.nom,
+                terminee = true,
+                dureeSecondes = 1860,
+                distanceMetres = 3850,
+            ),
+        )
         appli.depot.ajouterSortie(
             Sortie(
                 debutEpochMs = base + 2 * jour,
@@ -203,7 +216,11 @@ class CapturesTest {
     fun sortieSombre() {
         val p = Programme(fractionne.miseAPlat())
         val t = 10_000L + 600_000L + 2 * 120_000L + 22_000L // Vite, 3 / 6
-        val vue = SortieEnDirect.Vue.EnCours(fractionne.nom, p.etatA(t), p.etapes[6], p.etapes.size, false)
+        val depart = PointGps(48.8566, 2.3522)
+        val instr = InstructionGps(DirectionVirage.DROITE, "Rue Victor Hugo", depart, 1200.0)
+        val parcours = ParcoursBoucle(depart, listOf(depart, PointGps(48.858, 2.354)), listOf(instr), 3600)
+        val guidage = EtatGuidage(parcours, depart, instr, 40, 1450, 2150, horsParcours = false)
+        val vue = SortieEnDirect.Vue.EnCours(fractionne.nom, p.etatA(t), p.etapes[6], p.etapes.size, false, guidage)
         capturer("15-sortie-sombre", sombre = true) { EcranSortie(vue, onFermer = {}) }
     }
 

@@ -65,6 +65,9 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
 
     private val file = Channel<List<Morceau>>(Channel.UNLIMITED)
     private val enFile = AtomicInteger(0)
+    private val signalSecondaire = Channel<Unit>(Channel.CONFLATED)
+    @Volatile
+    private var paroleSecondaire: String? = null
     private var occupe = false
     private var generation = 0
 
@@ -73,9 +76,26 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
 
     init {
         scope.launch {
-            for (sequence in file) {
-                jouerSequence(sequence)
-                enFile.decrementAndGet()
+            while (true) {
+                val prioritaire = file.tryReceive().getOrNull()
+                if (prioritaire != null) {
+                    jouerSequence(prioritaire)
+                    enFile.decrementAndGet()
+                    continue
+                }
+                val sec = paroleSecondaire
+                if (sec != null) {
+                    paroleSecondaire = null
+                    jouerSequence(listOf(Morceau.Parole(sec)))
+                    continue
+                }
+                kotlinx.coroutines.selects.select<Unit> {
+                    file.onReceive { seq ->
+                        jouerSequence(seq)
+                        enFile.decrementAndGet()
+                    }
+                    signalSecondaire.onReceive { }
+                }
             }
         }
     }
@@ -170,6 +190,16 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
 
     fun dire(texte: String) = sequence(listOf(Morceau.Parole(texte)))
 
+    /**
+     * Annonce secondaire (guidage GPS) : passe toujours après les signaux d'allure prioritaires,
+     * et une nouvelle direction remplace une éventuelle direction en attente.
+     */
+    fun direSecondaire(texte: String) {
+        if (libere || texte.isBlank()) return
+        paroleSecondaire = texte
+        signalSecondaire.trySend(Unit)
+    }
+
     /** Un bip du décompte, joué immédiatement. */
     fun bip() {
         if (libere || idBip == 0) return
@@ -182,6 +212,7 @@ class LecteurAudio(private val context: Context, private val volume: () -> Float
     /** Coupe net tout ce qui se joue ou attend (appel entrant, arrêt). */
     fun couper() {
         generation++
+        paroleSecondaire = null
         while (file.tryReceive().isSuccess) enFile.decrementAndGet()
         tts?.stop()
         paroles.values.forEach { it.complete(Unit) }

@@ -27,6 +27,8 @@ android {
         // Jeton GitHub en lecture seule, facultatif, intégré au build pour les mises à jour.
         // Sinon il se saisit dans Réglages.
         buildConfigField("String", "JETON_GITHUB", "\"${System.getenv("FRACTIO_JETON_MAJ") ?: ""}\"")
+        // Clé gratuite OpenRouteService facultative (sinon routage piéton OSM sans clé).
+        buildConfigField("String", "CLE_ORS", "\"${System.getenv("FRACTIO_CLE_ORS") ?: ""}\"")
     }
 
     signingConfigs {
@@ -104,6 +106,7 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")

@@ -19,11 +19,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,8 +38,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -44,10 +53,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fr.fractio.core.AnnoncesGps
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.Duree
 import fr.fractio.core.EtapePlanifiee
+import fr.fractio.core.EtatGuidage
+import fr.fractio.core.GeometrieGps
 import fr.fractio.core.Programme
+import fr.fractio.gps.CarteBoucle
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
 
@@ -107,6 +120,8 @@ private fun Preparation(nom: String, onArreter: () -> Unit) {
 @Composable
 private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
     val etat = vue.etat
+    val guidage = vue.guidage
+    var voirCarte by rememberSaveable { mutableStateOf(false) }
     val cible = when (etat) {
         is Programme.Etat.EnCours -> etat.etape.allure.couleurFondSortie
         else -> Washi.papier
@@ -125,10 +140,35 @@ private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(vue.nomSeance, color = Washi.sumiDoux, style = MaterialTheme.typography.titleMedium)
-            when (etat) {
-                is Programme.Etat.CompteARebours -> CompteARebours(etat, vue.suivante)
-                is Programme.Etat.EnCours -> EtapeEnCours(etat, vue)
-                is Programme.Etat.Terminee -> Spacer(Modifier.weight(1f))
+            if (guidage != null) {
+                Spacer(Modifier.height(8.dp))
+                BandeauDirection(
+                    guidage = guidage,
+                    carteOuverte = voirCarte,
+                    onBasculerCarte = { voirCarte = !voirCarte },
+                )
+            }
+            if (voirCarte && guidage != null) {
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    Modifier.fillMaxWidth().weight(1f),
+                    shape = MaterialTheme.shapes.large,
+                    color = Washi.papierClair,
+                ) {
+                    CarteBoucle(
+                        parcours = guidage.parcours,
+                        position = guidage.position,
+                        suivrePosition = true,
+                        modifier = Modifier.fillMaxSize().clip(MaterialTheme.shapes.large),
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            } else {
+                when (etat) {
+                    is Programme.Etat.CompteARebours -> CompteARebours(etat, vue.suivante)
+                    is Programme.Etat.EnCours -> EtapeEnCours(etat, vue)
+                    is Programme.Etat.Terminee -> Spacer(Modifier.weight(1f))
+                }
             }
             if (vue.enAppel) {
                 Etiquette("Appel en cours : sons coupés, le chrono continue", Washi.voileSortie)
@@ -142,6 +182,66 @@ private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
                 remplissage = Washi.sumi.copy(alpha = 0.25f),
                 couleurTexte = Washi.sumi,
             )
+        }
+    }
+}
+
+@Composable
+private fun BandeauDirection(
+    guidage: EtatGuidage,
+    carteOuverte: Boolean,
+    onBasculerCarte: () -> Unit,
+) {
+    val instr = guidage.prochaineInstruction
+    val texte = when {
+        guidage.recalculEnCours -> "Recalcul de l'itinéraire…"
+        guidage.horsParcours -> "Hors parcours"
+        instr != null -> AnnoncesGps.annonceDirection(instr)
+        else -> "Retour à l'arrivée"
+    }
+    val fleche = when {
+        guidage.horsParcours || guidage.recalculEnCours -> "↺"
+        instr != null -> AnnoncesGps.fleche(instr.direction)
+        else -> "⚑"
+    }
+    Surface(
+        Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = if (guidage.horsParcours) Washi.sangoPale else Washi.voileSortie,
+        contentColor = Washi.sumi,
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(fleche, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                texte,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 2,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            Surface(
+                onClick = onBasculerCarte,
+                shape = RoundedCornerShape(50),
+                color = Washi.sumi,
+                contentColor = Washi.papier,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        if (carteOuverte) Icons.Default.Close else Icons.Default.Place,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (carteOuverte) "Chrono" else "Carte", style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
     }
 }
@@ -252,9 +352,12 @@ private fun ColumnScope.EtapeEnCours(etat: Programme.Etat.EnCours, vue: SortieEn
         }
     }
     Spacer(Modifier.weight(1f))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Pave("Reste au total", Duree.chronoRestant(etat.totalRestantMs), Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Pave("Reste", Duree.chronoRestant(etat.totalRestantMs), Modifier.weight(1f))
         Pave("Étape", "${e.index + 1} / ${vue.nombreEtapes}", Modifier.weight(1f))
+        vue.guidage?.let { g ->
+            Pave("Distance", GeometrieGps.formaterDistance(g.distanceParcourueMetres), Modifier.weight(1f))
+        }
     }
     vue.suivante?.let {
         Spacer(Modifier.height(12.dp))
@@ -304,6 +407,13 @@ private fun Finie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
             ) {
                 Column(Modifier.padding(horizontal = 28.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(Duree.chrono(vue.dureeSecondes), fontSize = 56.sp, fontWeight = FontWeight.Black, fontFamily = Nunito)
+                    vue.distanceMetres?.let { d ->
+                        Text(
+                            GeometrieGps.formaterDistance(d),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Washi.sumiDoux,
+                        )
+                    }
                     vue.etapeAtteinte?.let {
                         Text(it, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
                     }

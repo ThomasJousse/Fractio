@@ -15,6 +15,8 @@ data class Sortie(
     val etapeAtteinte: String? = null,
     /** Durée réellement courue, compte à rebours exclu. */
     val dureeSecondes: Int,
+    /** Distance réelle mesurée au GPS (en mètres), ou null si courue sans GPS. */
+    val distanceMetres: Int? = null,
 )
 
 /** Contenu du fichier `fractio-sauvegarde-AAAA-MM-JJ.json`. */
@@ -27,6 +29,7 @@ data class FichierSauvegarde(
     val journal: List<Sortie>,
     val seancesCochees: Set<String> = emptySet(),
     val seancesDecochees: Set<String> = emptySet(),
+    val profilVitesses: ProfilVitesses? = null,
 ) {
     companion object {
         const val FORMAT = "fractio"
@@ -103,7 +106,7 @@ object Sauvegarde {
         }
         val cochees = seancesCocheesExistantes + importe.seancesCochees
         val decochees = (seancesDecocheesExistantes + importe.seancesDecochees) - cochees
-        return ResultatImport(aEnregistrer, remplacees, sortiesAjoutees, cochees, decochees)
+        return ResultatImport(aEnregistrer, remplacees, sortiesAjoutees, cochees, decochees, importe.profilVitesses)
     }
 
     private fun cleNom(nom: String) = nom.trim().lowercase()
@@ -115,6 +118,7 @@ data class ResultatImport(
     val sortiesAjoutees: List<Sortie>,
     val seancesCochees: Set<String> = emptySet(),
     val seancesDecochees: Set<String> = emptySet(),
+    val profilVitesses: ProfilVitesses? = null,
 ) {
     val seancesAjoutees: Int get() = seancesAEnregistrer.size - seancesRemplacees
 }

@@ -2,7 +2,9 @@ package fr.fractio.donnees
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import fr.fractio.core.Catalogue
 import fr.fractio.core.FichierSauvegarde
 import fr.fractio.core.ResultatImport
@@ -23,7 +25,9 @@ class Depot(
     context: Context,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
-    private val base = Room.databaseBuilder(context, BaseFractio::class.java, "fractio.db").build()
+    private val base = Room.databaseBuilder(context, BaseFractio::class.java, "fractio.db")
+        .addMigrations(MIGRATION_1_2)
+        .build()
     private val seanceDao = base.seances()
     private val sortieDao = base.sorties()
 
@@ -79,6 +83,7 @@ class Depot(
             journal = sortieDao.liste().map { it.versSortie() },
             seancesCochees = reglages?.seancesCochees?.value ?: emptySet(),
             seancesDecochees = reglages?.seancesDecochees?.value ?: emptySet(),
+            profilVitesses = reglages?.profilVitesses?.value,
         ),
     )
 
@@ -98,6 +103,7 @@ class Depot(
             fusion
         }
         reglages?.appliquerProgressionProgramme(resultat.seancesCochees, resultat.seancesDecochees)
+        resultat.profilVitesses?.let { reglages?.appliquerProfilVitesses(it) }
         return resultat
     }
 
@@ -114,7 +120,17 @@ class Depot(
         ordre = ordre,
     )
 
-    private fun SortieEntite.versSortie() = Sortie(id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes)
+    private fun SortieEntite.versSortie() =
+        Sortie(id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres)
 
-    private fun Sortie.versEntite() = SortieEntite(id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes)
+    private fun Sortie.versEntite() =
+        SortieEntite(id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres)
+
+    companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sorties ADD COLUMN distanceMetres INTEGER")
+            }
+        }
+    }
 }

@@ -3,6 +3,10 @@ package fr.fractio.donnees
 import android.content.Context
 import androidx.core.content.edit
 import fr.fractio.BuildConfig
+import fr.fractio.core.Allure
+import fr.fractio.core.PointGps
+import fr.fractio.core.ProfilVitesses
+import fr.fractio.core.Sauvegarde
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -100,6 +104,82 @@ class Reglages(context: Context) {
         }
     }
 
+    // ─── GPS & Boucles ───────────────────────────────────────────────────────
+
+    private val _profilVitesses = MutableStateFlow(lireProfilVitesses())
+    /** Vitesses estimées par allure (en km/h) pour calculer la distance des boucles. */
+    val profilVitesses: StateFlow<ProfilVitesses> = _profilVitesses
+
+    fun changerVitesse(allure: Allure, kmh: Double) {
+        appliquerProfilVitesses(_profilVitesses.value.avecVitesse(allure, kmh))
+    }
+
+    fun appliquerProfilVitesses(profil: ProfilVitesses) {
+        _profilVitesses.value = profil
+        prefs.edit {
+            putString(CLE_VITESSES, Sauvegarde.jsonCompact.encodeToString(ProfilVitesses.serializer(), profil))
+        }
+    }
+
+    fun calibrerVitesses(observeesKmh: Map<Allure, Double>) {
+        if (!calibrationAuto.value || observeesKmh.isEmpty()) return
+        appliquerProfilVitesses(_profilVitesses.value.calibrer(observeesKmh))
+    }
+
+    private fun lireProfilVitesses(): ProfilVitesses {
+        val brut = prefs.getString(CLE_VITESSES, null) ?: return ProfilVitesses()
+        return try {
+            Sauvegarde.jsonCompact.decodeFromString(ProfilVitesses.serializer(), brut)
+        } catch (_: Exception) {
+            ProfilVitesses()
+        }
+    }
+
+    private val _calibrationAuto = MutableStateFlow(prefs.getBoolean(CLE_CALIBRATION_AUTO, true))
+    /** Vrai si les vitesses par allure s'affinent automatiquement d'après les sorties GPS. */
+    val calibrationAuto: StateFlow<Boolean> = _calibrationAuto
+
+    fun changerCalibrationAuto(actif: Boolean) {
+        _calibrationAuto.value = actif
+        prefs.edit { putBoolean(CLE_CALIBRATION_AUTO, actif) }
+    }
+
+    private val _domicile = MutableStateFlow(lireDomicile())
+    /** Point de départ/arrivée de secours enregistré dans Réglages. */
+    val domicile: StateFlow<PointGps?> = _domicile
+
+    fun enregistrerDomicile(point: PointGps?) {
+        _domicile.value = point
+        prefs.edit {
+            if (point == null) {
+                remove(CLE_DOMICILE)
+            } else {
+                putString(CLE_DOMICILE, Sauvegarde.jsonCompact.encodeToString(PointGps.serializer(), point))
+            }
+        }
+    }
+
+    private fun lireDomicile(): PointGps? {
+        val brut = prefs.getString(CLE_DOMICILE, null) ?: return null
+        return try {
+            Sauvegarde.jsonCompact.decodeFromString(PointGps.serializer(), brut)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Clé API gratuite OpenRouteService (optionnelle : sans clé, le routage OSM gratuit est utilisé). */
+    var cleOrs: String
+        get() = prefs.getString(CLE_ORS, null)?.takeIf { it.isNotBlank() } ?: BuildConfig.CLE_ORS
+        set(v) = prefs.edit { putString(CLE_ORS, v.trim()) }
+
+    val cleOrsSaisie: String get() = prefs.getString(CLE_ORS, "") ?: ""
+
+    /** Index de cap utilisé pour varier automatiquement l'orientation des boucles. */
+    var indexCapBoucle: Int
+        get() = prefs.getInt(CLE_INDEX_CAP, 0)
+        set(v) = prefs.edit { putInt(CLE_INDEX_CAP, v) }
+
     companion object {
         const val VOLUME_MIN = 0.2f
         private const val CLE_THEME = "mode_theme"
@@ -109,5 +189,10 @@ class Reglages(context: Context) {
         private const val CLE_SORTIE = "sortie_en_cours"
         private const val CLE_PROG_COCHEES = "programme_seances_cochees"
         private const val CLE_PROG_DECOCHEES = "programme_seances_decochees"
+        private const val CLE_VITESSES = "gps_profil_vitesses"
+        private const val CLE_CALIBRATION_AUTO = "gps_calibration_auto"
+        private const val CLE_DOMICILE = "gps_domicile"
+        private const val CLE_ORS = "gps_cle_ors"
+        private const val CLE_INDEX_CAP = "gps_index_cap"
     }
 }

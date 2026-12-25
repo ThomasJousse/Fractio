@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.appli
 import fr.fractio.core.Duree
+import fr.fractio.core.GeometrieGps
 import fr.fractio.core.Sortie
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -146,13 +147,25 @@ private fun LigneJournal(sortie: Sortie, onSupprimer: () -> Unit, modifier: Modi
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(6.dp))
-                Surface(shape = RoundedCornerShape(50), color = pale) {
-                    Text(
-                        if (sortie.terminee) "Terminée" else "Arrêtée",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = vif,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = RoundedCornerShape(50), color = pale) {
+                        Text(
+                            if (sortie.terminee) "Terminée" else "Arrêtée",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = vif,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        )
+                    }
+                    sortie.distanceMetres?.let { d ->
+                        Surface(shape = RoundedCornerShape(50), color = Washi.mizuPale) {
+                            Text(
+                                GeometrieGps.formaterDistance(d),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Washi.mizuFonce,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
                 }
                 sortie.etapeAtteinte?.let {
                     Spacer(Modifier.height(4.dp))

@@ -28,6 +28,7 @@ data class SortieEntite(
     val terminee: Boolean,
     val etapeAtteinte: String?,
     val dureeSecondes: Int,
+    val distanceMetres: Int? = null,
 )
 
 @Dao
@@ -66,7 +67,7 @@ interface SortieDao {
     suspend fun supprimer(id: String)
 }
 
-@Database(entities = [SeanceEntite::class, SortieEntite::class], version = 1, exportSchema = false)
+@Database(entities = [SeanceEntite::class, SortieEntite::class], version = 2, exportSchema = false)
 abstract class BaseFractio : RoomDatabase() {
     abstract fun seances(): SeanceDao
     abstract fun sorties(): SortieDao

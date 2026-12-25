@@ -1,6 +1,7 @@
 package fr.fractio.sortie
 
 import fr.fractio.core.EtapePlanifiee
+import fr.fractio.core.EtatGuidage
 import fr.fractio.core.Programme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,7 @@ object SortieEnDirect {
             val suivante: EtapePlanifiee?,
             val nombreEtapes: Int,
             val enAppel: Boolean,
+            val guidage: EtatGuidage? = null,
         ) : Vue
 
         data class Finie(
@@ -30,6 +32,7 @@ object SortieEnDirect {
             val terminee: Boolean,
             val dureeSecondes: Int,
             val etapeAtteinte: String?,
+            val distanceMetres: Int? = null,
         ) : Vue
     }
 

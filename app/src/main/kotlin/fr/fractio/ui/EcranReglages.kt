@@ -24,11 +24,14 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
@@ -74,6 +77,7 @@ import fr.fractio.core.Allure
 import fr.fractio.core.Sauvegarde
 import fr.fractio.donnees.ModeTheme
 import fr.fractio.donnees.Reglages
+import fr.fractio.gps.CapteurGps
 import fr.fractio.maj.MiseAJour
 import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
@@ -81,6 +85,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.util.Locale
 
 @Composable
 fun EcranReglages(modifier: Modifier = Modifier) {
@@ -100,6 +105,7 @@ fun EcranReglages(modifier: Modifier = Modifier) {
 @Composable
 private fun Contenu() {
     SectionApparence()
+    SectionGps()
     SectionAnnonces()
     SectionBatterie()
     SectionAutorisations()
@@ -110,6 +116,140 @@ private fun Contenu() {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+@Composable
+private fun SectionGps() {
+    val context = LocalContext.current
+    val reglages = context.appli.reglages
+    val vitesses by reglages.profilVitesses.collectAsStateWithLifecycle()
+    val calibrationAuto by reglages.calibrationAuto.collectAsStateWithLifecycle()
+    val domicile by reglages.domicile.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var messageDomicile by remember { mutableStateOf<String?>(null) }
+    var cleOrs by remember { mutableStateOf(reglages.cleOrsSaisie) }
+    var etatOrs by remember { mutableStateOf<String?>(null) }
+
+    val demanderGps = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (CapteurGps.autorisationAccordee(context)) {
+            scope.launch {
+                messageDomicile = "Recherche GPS…"
+                val pt = CapteurGps.positionActuelle(context)
+                if (pt != null) {
+                    reglages.enregistrerDomicile(pt)
+                    messageDomicile = "Domicile enregistré."
+                } else {
+                    messageDomicile = "Position introuvable pour l'instant."
+                }
+            }
+        }
+    }
+
+    Section("GPS & Boucles") {
+        Text(
+            "Vitesses estimées par allure pour tracer une boucle à la bonne distance :",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        for (a in Allure.entries) {
+            val v = vitesses.vitesseKmh(a)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(a.couleurFoncee))
+                Spacer(Modifier.width(10.dp))
+                Text(a.libelle, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Surface(shape = RoundedCornerShape(50), color = Washi.papierFonce) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { reglages.changerVitesse(a, v - 0.5) },
+                            modifier = Modifier.size(36.dp),
+                        ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+                        Text(
+                            String.format(Locale.FRANCE, "%.1f km/h", v),
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                        IconButton(
+                            onClick = { reglages.changerVitesse(a, v + 0.5) },
+                            modifier = Modifier.size(36.dp),
+                        ) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Calibration automatique", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Affine tes vitesses d'après tes vraies sorties GPS.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = calibrationAuto, onCheckedChange = reglages::changerCalibrationAuto)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Domicile (secours)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    domicile?.let { String.format(Locale.FRANCE, "%.4f, %.4f", it.lat, it.lon) }
+                        ?: "Non défini (utilisé si le GPS capte mal en intérieur)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                if (CapteurGps.autorisationAccordee(context)) {
+                    scope.launch {
+                        messageDomicile = "Recherche GPS…"
+                        val pt = CapteurGps.positionActuelle(context)
+                        if (pt != null) {
+                            reglages.enregistrerDomicile(pt)
+                            messageDomicile = "Domicile enregistré."
+                        } else {
+                            messageDomicile = "Position introuvable pour l'instant."
+                        }
+                    }
+                } else {
+                    demanderGps.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ),
+                    )
+                }
+            }) { Text("Enregistrer ma position") }
+            if (domicile != null) {
+                TextButton(onClick = {
+                    reglages.enregistrerDomicile(null)
+                    messageDomicile = "Domicile effacé."
+                }) { Text("Effacer") }
+            }
+        }
+        messageDomicile?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Washi.sumiDoux) }
+        OutlinedTextField(
+            value = cleOrs,
+            onValueChange = { cleOrs = it.trim() },
+            label = { Text("Clé OpenRouteService (facultatif)") },
+            placeholder = { Text(if (BuildConfig.CLE_ORS.isNotBlank()) "Clé intégrée utilisée" else "Routage OSM gratuit actif sans clé") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Sans clé, Fractio utilise déjà le routage piéton OpenStreetMap gratuit (Valhalla / OSRM).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { reglages.cleOrs = cleOrs; etatOrs = "Clé enregistrée." }) { Text("Enregistrer") }
+        }
+        etatOrs?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Washi.sumiDoux) }
+    }
 }
 
 @Composable
@@ -151,6 +291,7 @@ private fun SectionApparence() {
 private fun Section(titre: String, contenu: @Composable ColumnScope.() -> Unit) {
     val (icone, pale, vif) = when (titre) {
         "Apparence" -> Triple(Icons.Default.Edit, Washi.fujiPale, Washi.fujiFonce)
+        "GPS & Boucles" -> Triple(Icons.Default.Place, Washi.mizuPale, Washi.mizuFonce)
         "Annonces" -> Triple(Icons.Default.Notifications, Washi.sakuraPale, Washi.ume)
         "Batterie" -> Triple(Icons.Default.Info, Washi.kuchinashiPale, Washi.kuchinashiFonce)
         "Autorisations" -> Triple(Icons.Default.Lock, Washi.mizuPale, Washi.mizuFonce)
@@ -479,10 +620,14 @@ fun autorisee(context: Context, permission: String): Boolean {
     return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 }
 
-/** Autorisations utiles à la sortie : notification permanente et détection des appels. */
-fun autorisationsSortie(): Array<String> = buildList {
+/** Autorisations utiles à la sortie : notification, appels, et localisation si boucle GPS. */
+fun autorisationsSortie(avecGps: Boolean = false): Array<String> = buildList {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
     add(Manifest.permission.READ_PHONE_STATE)
+    if (avecGps) {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
 }.toTypedArray()
 
 fun batterieExclue(context: Context): Boolean =

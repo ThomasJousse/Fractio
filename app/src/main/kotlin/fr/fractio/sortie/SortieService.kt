@@ -19,8 +19,14 @@ import androidx.core.content.ContextCompat
 import fr.fractio.MainActivity
 import fr.fractio.R
 import fr.fractio.appli
+import fr.fractio.core.AccumulateurCalibration
 import fr.fractio.core.Annonces
+import fr.fractio.core.AnnoncesGps
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
+import fr.fractio.core.GeometrieGps
+import fr.fractio.core.GuidageGps
+import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.PointGps
 import fr.fractio.core.Programme
 import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
@@ -28,6 +34,9 @@ import fr.fractio.core.Signal
 import fr.fractio.core.Sortie
 import fr.fractio.core.description
 import fr.fractio.core.miseAPlat
+import fr.fractio.gps.CapteurGps
+import fr.fractio.gps.MesureGps
+import fr.fractio.gps.RouteurBoucle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,8 +52,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * Service de premier plan qui joue la sortie. Tout ce qui doit tenir écran éteint vit ici :
- * le chrono (calculé depuis l'heure de départ, sans dérive), les signaux et l'enregistrement
- * au journal. L'écran ne fait que regarder [SortieEnDirect].
+ * le chrono (calculé depuis l'heure de départ, sans dérive), les signaux, le guidage GPS
+ * optionnel et l'enregistrement au journal. L'écran ne fait que regarder [SortieEnDirect].
  */
 class SortieService : Service() {
 
@@ -54,6 +63,7 @@ class SortieService : Service() {
         val seance: Seance,
         val departElapsedMs: Long,
         val debutEpochMs: Long,
+        val parcours: ParcoursBoucle? = null,
     )
 
     private class Active(
@@ -61,10 +71,15 @@ class SortieService : Service() {
         val programme: Programme,
         val departElapsedMs: Long,
         val debutEpochMs: Long,
+        val guidage: GuidageGps?,
+        val domicile: PointGps?,
+        val calibration: AccumulateurCalibration,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var boucle: Job? = null
+    private var jobGps: Job? = null
+    private var jobRecalcul: Job? = null
     private var jobFin: Job? = null
     private var sessionId = 0L
     private var active: Active? = null
@@ -112,14 +127,16 @@ class SortieService : Service() {
             ACTION_DEMARRER -> {
                 if (active != null || enDemarrage) return START_STICKY
                 val id = intent.getStringExtra(EXTRA_SEANCE)
+                val parcours = parcoursEnAttente.also { parcoursEnAttente = null }
                 derniereCleNotif = null
-                if (!passerAuPremierPlan(notification("Préparation…", null, null))) return START_NOT_STICKY
+                if (!passerAuPremierPlan(notification("Préparation…", null, null), avecGps = parcours != null)) {
+                    return START_NOT_STICKY
+                }
                 if (id != null) {
-                    // Annule une éventuelle attente de fin de la sortie précédente.
                     jobFin?.cancel()
                     jobFin = null
                     sessionId++
-                    demarrer(id, sessionId)
+                    demarrer(id, parcours, sessionId)
                 } else {
                     arreterService()
                     return START_NOT_STICKY
@@ -133,7 +150,6 @@ class SortieService : Service() {
                 }
             }
             else -> {
-                // Relance par Android après un arrêt forcé : on reprend là où on en était.
                 if (active == null && !enDemarrage && !reprendre()) {
                     stopSelf()
                     return START_NOT_STICKY
@@ -143,15 +159,28 @@ class SortieService : Service() {
         return START_STICKY
     }
 
-    private fun passerAuPremierPlan(n: Notification): Boolean = try {
-        ServiceCompat.startForeground(this, ID_NOTIF, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        true
-    } catch (e: Exception) {
-        stopSelf()
-        false
+    private fun passerAuPremierPlan(n: Notification, avecGps: Boolean): Boolean {
+        val typeService = if (avecGps && CapteurGps.autorisationAccordee(this)) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        }
+        return try {
+            ServiceCompat.startForeground(this, ID_NOTIF, n, typeService)
+            true
+        } catch (_: Exception) {
+            // Repli sur MEDIA_PLAYBACK seul si Android refuse LOCATION
+            try {
+                ServiceCompat.startForeground(this, ID_NOTIF, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                true
+            } catch (_: Exception) {
+                stopSelf()
+                false
+            }
+        }
     }
 
-    private fun demarrer(seanceId: String, idSession: Long) {
+    private fun demarrer(seanceId: String, parcours: ParcoursBoucle?, idSession: Long) {
         enDemarrage = true
         arretDemande = false
         scope.launch {
@@ -163,7 +192,6 @@ class SortieService : Service() {
             }
             SortieEnDirect.publier(SortieEnDirect.Vue.Preparation(seance.nom))
             prendreVerrou(seance)
-            // Libère un éventuel ancien lecteur si une sortie venait juste de finir.
             lecteur?.liberer()
             // La voix démarre avant le chrono : « Départ dans 10 secondes » part à l'heure.
             val audio = LecteurAudio(this@SortieService) { appli.reglages.volume.value }
@@ -177,8 +205,8 @@ class SortieService : Service() {
                 }
                 return@launch
             }
-            val reprise = Reprise(seance, SystemClock.elapsedRealtime(), System.currentTimeMillis())
-            appli.reglages.sortieEnCours = Sauvegarde.jsonCompact.encodeToString(Reprise.serializer(), reprise)
+            val reprise = Reprise(seance, SystemClock.elapsedRealtime(), System.currentTimeMillis(), parcours)
+            sauverReprise(reprise)
             lancer(reprise, depuisDebut = true)
             enDemarrage = false
         }
@@ -194,17 +222,23 @@ class SortieService : Service() {
         }
         val programme = Programme(reprise.seance.miseAPlat())
         val ecoule = SystemClock.elapsedRealtime() - reprise.departElapsedMs
-        // Redémarrage du téléphone (horloge remise à zéro) ou sortie trop ancienne : on n'insiste pas.
         if (ecoule < 0 || ecoule > programme.finMs + 60_000) {
             appli.reglages.sortieEnCours = null
             return false
         }
-        if (!passerAuPremierPlan(notification("Reprise…", null, null))) return false
+        if (!passerAuPremierPlan(notification("Reprise…", null, null), avecGps = reprise.parcours != null)) return false
         sessionId++
         val idSession = sessionId
-        // Si la sortie s'est achevée pendant l'arrêt du processus, on l'enregistre tout de suite.
         if (ecoule >= programme.finMs) {
-            active = Active(reprise.seance, programme, reprise.departElapsedMs, reprise.debutEpochMs)
+            active = Active(
+                reprise.seance,
+                programme,
+                reprise.departElapsedMs,
+                reprise.debutEpochMs,
+                guidage = null,
+                domicile = reprise.parcours?.depart,
+                calibration = AccumulateurCalibration(),
+            )
             terminer(terminee = true)
             return true
         }
@@ -230,11 +264,109 @@ class SortieService : Service() {
         return true
     }
 
+    private fun sauverReprise(reprise: Reprise) {
+        appli.reglages.sortieEnCours = Sauvegarde.jsonCompact.encodeToString(Reprise.serializer(), reprise)
+    }
+
     private fun lancer(reprise: Reprise, depuisDebut: Boolean) {
         val programme = Programme(reprise.seance.miseAPlat())
-        val a = Active(reprise.seance, programme, reprise.departElapsedMs, reprise.debutEpochMs)
+        val guidage = reprise.parcours?.let { GuidageGps(it) }
+        val a = Active(
+            seance = reprise.seance,
+            programme = programme,
+            departElapsedMs = reprise.departElapsedMs,
+            debutEpochMs = reprise.debutEpochMs,
+            guidage = guidage,
+            domicile = reprise.parcours?.depart,
+            calibration = AccumulateurCalibration(),
+        )
         active = a
         boucle = scope.launch { derouler(a, depuisDebut) }
+        if (guidage != null) {
+            jobGps?.cancel()
+            jobGps = scope.launch { suivreGps(a, guidage) }
+        }
+    }
+
+    /** Suit le GPS en continu pendant la sortie : guidage vocal, recalcul et calibration. */
+    private suspend fun suivreGps(a: Active, guidage: GuidageGps) {
+        var derniereMesure: MesureGps? = null
+        CapteurGps.suivre(this@SortieService).collect { mesure ->
+            if (active !== a) return@collect
+            val t = ecoule(a)
+            val etat = a.programme.etatA(t)
+            val ecouleSeanceS = ((t - COMPTE_A_REBOURS_SECONDES * 1000L) / 1000L).toInt().coerceAtLeast(0)
+
+            // Alimente la calibration par allure sur les segments propres pendant la course
+            val prec = derniereMesure
+            if (prec != null && etat is Programme.Etat.EnCours) {
+                val dtS = (mesure.instantElapsedMs - prec.instantElapsedMs) / 1000.0
+                val d = GeometrieGps.distanceMetres(prec.point, mesure.point)
+                a.calibration.enregistrerSegment(etat.etape.allure, d, dtS, mesure.precisionMetres)
+            }
+            derniereMesure = mesure
+
+            val evenements = guidage.mettreAJour(
+                position = mesure.point,
+                precisionMetres = mesure.precisionMetres,
+                instantMs = mesure.instantElapsedMs,
+                ecouleSeanceSecondes = ecouleSeanceS,
+                programme = a.programme,
+                vitesses = appli.reglages.profilVitesses.value,
+            )
+            val enAppel = detecteur.enAppel()
+            for (ev in evenements) {
+                when (ev) {
+                    is GuidageGps.Evenement.Annonce -> {
+                        if (!enAppel) lecteur?.direSecondaire(ev.texte)
+                    }
+                    is GuidageGps.Evenement.RecalculHorsParcours -> {
+                        lancerRecalcul(a, guidage, ev.position, ev.distanceRestanteCibleMetres, ev.capDegres, estAjustement = false)
+                    }
+                    is GuidageGps.Evenement.AjusterFinBoucle -> {
+                        lancerRecalcul(a, guidage, ev.position, ev.distanceRestanteCibleMetres, ev.capDegres, estAjustement = true)
+                    }
+                }
+            }
+            if (powerManager.isInteractive) reveil?.complete(Unit)
+        }
+    }
+
+    private fun lancerRecalcul(
+        a: Active,
+        guidage: GuidageGps,
+        position: PointGps,
+        distanceRestanteCibleMetres: Double,
+        capDegres: Double,
+        estAjustement: Boolean,
+    ) {
+        val domicile = a.domicile ?: return
+        jobRecalcul?.cancel()
+        jobRecalcul = scope.launch {
+            try {
+                val nouveau = RouteurBoucle.recalculerRetour(
+                    position = position,
+                    domicile = domicile,
+                    distanceRestanteCibleMetres = distanceRestanteCibleMetres,
+                    capActuelDegres = capDegres,
+                    cleOrs = appli.reglages.cleOrs,
+                )
+                if (active !== a) return@launch
+                guidage.remplacerParcours(nouveau, SystemClock.elapsedRealtime())
+                sauverReprise(Reprise(a.seance, a.departElapsedMs, a.debutEpochMs, nouveau))
+                if (!detecteur.enAppel()) {
+                    lecteur?.direSecondaire(
+                        if (estAjustement) AnnoncesGps.ajustementFinBoucle() else AnnoncesGps.parcoursRecalcule(),
+                    )
+                }
+                reveil?.complete(Unit)
+            } catch (_: Exception) {
+                guidage.recalculEnCours = false
+                if (!estAjustement && !detecteur.enAppel()) {
+                    lecteur?.direSecondaire(AnnoncesGps.horsParcoursHorsLigne())
+                }
+            }
+        }
     }
 
     /** Le chrono : tout se calcule depuis l'heure de départ, jamais par additions. */
@@ -249,7 +381,6 @@ class SortieService : Service() {
             val enAppel = detecteur.enAppel()
             if (enAppel && !etaitEnAppel) lecteur?.couper()
             if (!enAppel && etaitEnAppel) {
-                // Fin d'appel : on recale l'oreille sur l'étape en cours.
                 Annonces.recalage(a.programme.etatA(t))?.let { lecteur?.dire(it) }
             }
             etaitEnAppel = enAppel
@@ -266,7 +397,6 @@ class SortieService : Service() {
                 }
             }
             publier(a, a.programme.etatA(t), enAppel)
-            // Garde-fou : même si Signal.Fin a été dépassé lors d'une reprise, on termine proprement.
             if (fini || t >= a.programme.finMs) {
                 terminer(terminee = true)
                 return
@@ -311,13 +441,19 @@ class SortieService : Service() {
             is Programme.Etat.Terminee -> null
         }
         SortieEnDirect.publier(
-            SortieEnDirect.Vue.EnCours(a.seance.nom, etat, suivante, a.programme.etapes.size, enAppel),
+            SortieEnDirect.Vue.EnCours(
+                nomSeance = a.seance.nom,
+                etat = etat,
+                suivante = suivante,
+                nombreEtapes = a.programme.etapes.size,
+                enAppel = enAppel,
+                guidage = a.guidage?.etatCourant(),
+            ),
         )
         mettreAJourNotification(a, etat)
     }
 
     private fun mettreAJourNotification(a: Active, etat: Programme.Etat) {
-        // Une mise à jour par étape : le décompte de la notification tourne tout seul.
         val cle: Any = when (etat) {
             is Programme.Etat.CompteARebours -> "depart"
             is Programme.Etat.EnCours -> etat.etape.index
@@ -373,11 +509,13 @@ class SortieService : Service() {
             .build()
     }
 
-    /** Fin normale ou arrêt volontaire : on note la sortie au journal puis on s'en va. */
+    /** Fin normale ou arrêt volontaire : on note la sortie au journal et on calibre les vitesses. */
     private fun terminer(terminee: Boolean) {
         val a = active ?: return
         active = null
         boucle?.cancel()
+        jobGps?.cancel()
+        jobRecalcul?.cancel()
         val idSession = sessionId
         val t = ecoule(a)
         val etat = a.programme.etatA(t)
@@ -395,22 +533,27 @@ class SortieService : Service() {
                 is Programme.Etat.Terminee -> null
             }
         }
+        val distanceMetres = a.guidage?.distanceParcourueMetres?.takeIf { it > 0 }
+        // Calibration automatique progressive des vitesses par allure
+        if (a.guidage != null) {
+            appli.reglages.calibrerVitesses(a.calibration.vitessesObservees())
+        }
         val sortie = Sortie(
             debutEpochMs = a.debutEpochMs,
             nomSeance = a.seance.nom,
             terminee = terminee,
             etapeAtteinte = etapeAtteinte,
             dureeSecondes = dureeSecondes,
+            distanceMetres = distanceMetres,
         )
         appli.reglages.sortieEnCours = null
         if (terminee) appli.reglages.reinitialiserDecoche(a.seance.id)
-        SortieEnDirect.publier(SortieEnDirect.Vue.Finie(a.seance.nom, terminee, dureeSecondes, etapeAtteinte))
+        SortieEnDirect.publier(SortieEnDirect.Vue.Finie(a.seance.nom, terminee, dureeSecondes, etapeAtteinte, distanceMetres))
         val audioFin = lecteur
         if (!terminee) audioFin?.couper()
         jobFin = scope.launch {
             withContext(NonCancellable) {
                 appli.depot.ajouterSortie(sortie)
-                // On laisse finir « Séance terminée, 42 minutes ».
                 if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             }
             if (idSession == sessionId) arreterService()
@@ -430,7 +573,6 @@ class SortieService : Service() {
         relacherVerrou()
         verrou = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Fractio:sortie").apply {
             setReferenceCounted(false)
-            // Garde-fou : jamais plus que la séance + 30 min.
             acquire((COMPTE_A_REBOURS_SECONDES + seance.dureeTotaleSecondes) * 1000L + 30 * 60_000L)
         }
     }
@@ -448,6 +590,8 @@ class SortieService : Service() {
         }
         detecteur.arreter()
         boucle?.cancel()
+        jobGps?.cancel()
+        jobRecalcul?.cancel()
         lecteur?.liberer()
         lecteur = null
         relacherVerrou()
@@ -460,22 +604,22 @@ class SortieService : Service() {
         @Volatile
         private var instance: SortieService? = null
 
+        @Volatile
+        private var parcoursEnAttente: ParcoursBoucle? = null
+
         private const val CANAL = "sortie"
         private const val ID_NOTIF = 1
         private const val ACTION_DEMARRER = "fr.fractio.DEMARRER"
         private const val ACTION_ARRETER = "fr.fractio.ARRETER"
         private const val EXTRA_SEANCE = "seance"
 
-        /** Un signal en retard de plus que ça (téléphone figé, reprise) n'est plus joué. */
         private const val TOLERANCE_MS = 1_500L
-        /** Cadence fluide écran allumé pour l'anneau et le chrono. */
         private const val TOUR_ECRAN_ALLUME_MS = 250L
-        /** Cadence réduite écran éteint (Android 10–11, sans écouteurs réactifs). */
         private const val TOUR_ECRAN_ETEINT_MS = 2_000L
-        /** Cadence ultra-basse écran éteint (Android 12+, réveil immédiat sur appel ou signal). */
         private const val TOUR_ECRAN_ETEINT_REACTIF_MS = 10_000L
 
-        fun demarrer(context: Context, seanceId: String) {
+        fun demarrer(context: Context, seanceId: String, parcours: ParcoursBoucle? = null) {
+            parcoursEnAttente = parcours
             val intent = Intent(context, SortieService::class.java)
                 .setAction(ACTION_DEMARRER)
                 .putExtra(EXTRA_SEANCE, seanceId)

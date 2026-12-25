@@ -42,11 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.Seance
 import fr.fractio.donnees.ModeTheme
 import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
+import fr.fractio.ui.EcranDepartBoucle
 import fr.fractio.ui.EcranDetailPlan
 import fr.fractio.ui.EcranEditeur
 import fr.fractio.ui.EcranJournal
@@ -104,6 +106,7 @@ private fun AppFractio() {
     var onglet by rememberSaveable { mutableStateOf(Onglet.SEANCES) }
     var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
     var planOuvert by rememberSaveable { mutableStateOf<String?>(null) }
+    var departBoucleSeance by rememberSaveable { mutableStateOf<String?>(null) }
     var ouvertures by rememberSaveable { mutableIntStateOf(0) }
     val ouvrirSeance: (String) -> Unit = { id ->
         ouvertures++
@@ -118,20 +121,28 @@ private fun AppFractio() {
         }
     }
 
-    // Démarrer : ne demande que les autorisations manquantes ; sinon lance directement.
+    // Lancement effectif (avec ou sans parcours GPS) : ne demande que les autorisations manquantes.
     var idADemarrer by rememberSaveable { mutableStateOf<String?>(null) }
+    var parcoursADemarrer by remember { mutableStateOf<ParcoursBoucle?>(null) }
     val autorisations = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        idADemarrer?.let { SortieService.demarrer(context, it) }
+        idADemarrer?.let { SortieService.demarrer(context, it, parcoursADemarrer) }
         idADemarrer = null
+        parcoursADemarrer = null
+        departBoucleSeance = null
     }
-    val demarrer: (Seance) -> Unit = { s ->
-        val manquantes = autorisationsSortie().filterNot { autorisee(context, it) }
+    val lancerSortie: (Seance, ParcoursBoucle?) -> Unit = { s, parcours ->
+        val manquantes = autorisationsSortie(avecGps = parcours != null).filterNot { autorisee(context, it) }
         if (manquantes.isEmpty()) {
-            SortieService.demarrer(context, s.id)
+            departBoucleSeance = null
+            SortieService.demarrer(context, s.id, parcours)
         } else if (idADemarrer == null) {
             idADemarrer = s.id
+            parcoursADemarrer = parcours
             autorisations.launch(manquantes.toTypedArray())
         }
+    }
+    val demarrer: (Seance) -> Unit = { s ->
+        departBoucleSeance = s.id
     }
 
     // Premier lancement : proposer l'exclusion de l'optimisation de batterie.
@@ -193,6 +204,15 @@ private fun AppFractio() {
     // Une sortie en cours (ou qui vient de finir) passe devant tout le reste.
     if (sortie !is SortieEnDirect.Vue.Aucune) {
         EcranSortie(sortie, onFermer = { SortieEnDirect.acquitter() })
+        return
+    }
+
+    departBoucleSeance?.let { id ->
+        EcranDepartBoucle(
+            seanceId = id,
+            onRetour = { departBoucleSeance = null },
+            onLancer = lancerSortie,
+        )
         return
     }
 
