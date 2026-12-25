@@ -136,12 +136,15 @@ object RouteurBoucle {
             put(
                 "locations",
                 buildJsonArray {
-                    for (p in waypoints) {
+                    for ((idx, p) in waypoints.withIndex()) {
+                        val intermediaire = idx in 1 until waypoints.lastIndex
                         add(
                             buildJsonObject {
                                 put("lat", p.lat)
                                 put("lon", p.lon)
-                                put("type", "break")
+                                // « through » + rayon 120 m sur les points intermédiaires : évite les impasses et demi-tours en antenne.
+                                put("type", if (intermediaire) "through" else "break")
+                                if (intermediaire) put("radius", 120)
                             },
                         )
                     }
@@ -156,6 +159,7 @@ object RouteurBoucle {
                         buildJsonObject {
                             put("walkway_factor", 0.75)
                             put("use_roads", 0.35)
+                            put("alley_factor", 2.0)
                             put("walking_speed", 5.1)
                         },
                     )
@@ -253,7 +257,7 @@ object RouteurBoucle {
             String.format(Locale.US, "%.6f,%.6f", it.lon, it.lat)
         }
         val url = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords" +
-            "?overview=full&geometries=polyline&steps=true"
+            "?overview=full&geometries=polyline&steps=true&continue_straight=true"
         val reponse = requeteGet(url)
         return parserOsrm(reponse, waypoints.first())
     }

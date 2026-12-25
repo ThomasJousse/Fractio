@@ -2,6 +2,8 @@ package fr.fractio.gps
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.background
@@ -24,7 +26,7 @@ import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import fr.fractio.ui.Washi
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -34,32 +36,16 @@ import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
 
-private val tuilesClaires = XYTileSource(
-    "CartoVoyager",
-    0,
-    19,
-    256,
-    ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
+/** Filtre nuit doux (inversion de luminance + teinte sumi chaude) sur les tuiles OpenStreetMap officielles. */
+private val filtreCarteSombre = ColorMatrixColorFilter(
+    ColorMatrix(
+        floatArrayOf(
+            -0.88f, 0f, 0f, 0f, 232f,
+            0f, -0.88f, 0f, 0f, 228f,
+            0f, 0f, -0.85f, 0f, 236f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
     ),
-    "© OpenStreetMap · © CARTO",
-)
-
-private val tuilesSombres = XYTileSource(
-    "CartoDarkMatter",
-    0,
-    19,
-    256,
-    ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/dark_all/",
-        "https://b.basemaps.cartocdn.com/dark_all/",
-        "https://c.basemaps.cartocdn.com/dark_all/",
-    ),
-    "© OpenStreetMap · © CARTO",
 )
 
 private var osmdroidConfigure = false
@@ -68,15 +54,15 @@ private fun configurerOsmdroid(context: Context) {
     if (osmdroidConfigure) return
     osmdroidConfigure = true
     val cfg = Configuration.getInstance()
-    cfg.userAgentValue = "Fractio-Android/${BuildConfig.VERSION_NAME}"
+    cfg.userAgentValue = "Fractio-Android/${BuildConfig.VERSION_NAME} (https://github.com/ThomasJousse/Fractio)"
     val base = File(context.cacheDir, "osmdroid").apply { mkdirs() }
     cfg.osmdroidBasePath = base
     cfg.osmdroidTileCache = File(base, "tiles").apply { mkdirs() }
 }
 
 /**
- * Carte OpenStreetMap légère (Carto Voyager en clair / Dark Matter en sombre) affichant
- * la boucle tracée, le point départ/domicile et la position en direct du coureur.
+ * Carte OpenStreetMap officielle gratuite (zéro clé API, adaptée au thème clair et au thème sombre)
+ * affichant la boucle tracée, le point départ/domicile et la position en direct du coureur.
  */
 @Composable
 fun CarteBoucle(
@@ -98,6 +84,7 @@ fun CarteBoucle(
         try {
             configurerOsmdroid(context.applicationContext)
             MapView(context).apply {
+                setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                 minZoomLevel = 11.0
@@ -136,16 +123,13 @@ fun CarteBoucle(
         factory = { mapView },
         modifier = modifier.fillMaxSize(),
         update = { mv ->
-            val sourceAttendue = if (sombre) tuilesSombres else tuilesClaires
-            if (mv.tileProvider.tileSource.name() != sourceAttendue.name()) {
-                mv.setTileSource(sourceAttendue)
-            }
+            mv.overlayManager.tilesOverlay.setColorFilter(if (sombre) filtreCarteSombre else null)
             mv.overlays.clear()
 
             if (parcours != null && parcours.points.size >= 2) {
                 val geoPts = parcours.points.map { GeoPoint(it.lat, it.lon) }
 
-                // Halo doux sous la trace pour la lisibilité sur toutes les tuiles
+                // Halo doux sous la trace pour la lisibilité sur la carte
                 val halo = Polyline(mv).apply {
                     setPoints(geoPts)
                     outlinePaint.color = couleurHalo
