@@ -11,15 +11,14 @@ enum class TendanceCharge(val libelle: String) {
     MONTEE("En plein élan"),
 }
 
-/** Synthèse évolutive calculée automatiquement à partir du Journal et du ProfilVitesses. */
+/** Synthèse évolutive calculée automatiquement sur plages glissantes de 10 jours. */
 data class ProfilProgression(
     val niveauEstime: Niveau,
     val tendance: TendanceCharge,
     val coefficientCharge: Double,
-    val sorties4Semaines: Int,
-    val sortiesParSemaine: Double,
-    val minutesParSemaine: Int,
-    val kmParSemaine: Double?,
+    val sorties10Jours: Int,
+    val minutes10Jours: Int,
+    val km10Jours: Double?,
     val dureeMaxSecondes: Int,
     val tauxReussitePourcent: Int,
     val vitesseMoyenneKmh: Double?,
@@ -57,8 +56,9 @@ data class Recommandation(
  */
 object AnalyseurProgression {
 
+    const val FENETRE_JOURS = 10
     private const val JOUR_MS = 86_400_000L
-    private const val FENETRE_4_SEMAINES_MS = 28L * JOUR_MS
+    private const val FENETRE_MS = FENETRE_JOURS * JOUR_MS
 
     fun analyser(
         journal: List<Sortie>,
@@ -73,10 +73,9 @@ object AnalyseurProgression {
                 niveauEstime = Niveau.TRES_DEBUTANT,
                 tendance = TendanceCharge.DEMARRAGE,
                 coefficientCharge = 1.0,
-                sorties4Semaines = 0,
-                sortiesParSemaine = 0.0,
-                minutesParSemaine = 0,
-                kmParSemaine = null,
+                sorties10Jours = 0,
+                minutes10Jours = 0,
+                km10Jours = null,
                 dureeMaxSecondes = 0,
                 tauxReussitePourcent = 100,
                 vitesseMoyenneKmh = null,
@@ -87,49 +86,54 @@ object AnalyseurProgression {
             )
         }
 
-        val debutFenetre = maintenantEpochMs - FENETRE_4_SEMAINES_MS
-        val recentes = triees.filter { it.debutEpochMs >= debutFenetre }
-        val recentesTerminees = recentes.filter { it.terminee }
+        // Plage glissante courante [J-10, J] et plage précédente [J-20, J-10[
+        val debutPlageActuelle = maintenantEpochMs - FENETRE_MS
+        val debutPlagePrecedente = maintenantEpochMs - 2L * FENETRE_MS
+        val plageActuelle = triees.filter { it.debutEpochMs >= debutPlageActuelle }
+        val plageActuelleTerminees = plageActuelle.filter { it.terminee }
+        val plagePrecedenteTerminees = triees.filter {
+            it.debutEpochMs in debutPlagePrecedente until debutPlageActuelle && it.terminee
+        }
 
-        // Semaines actives sur la fenêtre (au moins 1 semaine, au plus 4) pour refléter le rythme réel dès la 1re semaine.
-        val plusAncienneRecente = recentes.minOfOrNull { it.debutEpochMs } ?: maintenantEpochMs
-        val joursCouverts = ((maintenantEpochMs - plusAncienneRecente) / JOUR_MS).coerceIn(7L, 28L)
-        val semainesCouvertes = (joursCouverts / 7.0).coerceIn(1.0, 4.0)
+        val sorties10j = plageActuelleTerminees.size
+        val minutes10j = (plageActuelleTerminees.sumOf { it.dureeSecondes } / 60.0).roundToInt()
 
-        val sorties4Sem = recentesTerminees.size
-        val sortiesParSem = sorties4Sem / semainesCouvertes
-        val minutesParSem = (recentesTerminees.sumOf { it.dureeSecondes } / 60.0 / semainesCouvertes).roundToInt()
-
-        val recentesGps = recentesTerminees.filter { (it.distanceMetres ?: 0) >= 300 && it.dureeSecondes >= 180 }
-        val kmParSem = if (recentesGps.isNotEmpty()) {
-            val totalKm = recentesGps.sumOf { (it.distanceMetres ?: 0) } / 1000.0
-            (totalKm / semainesCouvertes * 10.0).roundToInt() / 10.0
+        val plageActuelleGps = plageActuelleTerminees.filter { estValideGps(it) }
+        val plagePrecedenteGps = plagePrecedenteTerminees.filter { estValideGps(it) }
+        val km10j = if (plageActuelleGps.isNotEmpty()) {
+            val totalKm = plageActuelleGps.sumOf { (it.distanceMetres ?: 0) } / 1000.0
+            (totalKm * 10.0).roundToInt() / 10.0
         } else {
             null
         }
 
         val dureeMax = terminees.maxOfOrNull { it.dureeSecondes } ?: 0
-        val dixDernieres = triees.take(10)
-        val tauxReussite = if (dixDernieres.isEmpty()) 1.0 else dixDernieres.count { it.terminee }.toDouble() / dixDernieres.size
+        val echantillonReussite = if (plageActuelle.size >= 3) plageActuelle else triees.take(10)
+        val tauxReussite = if (echantillonReussite.isEmpty()) {
+            1.0
+        } else {
+            echantillonReussite.count { it.terminee }.toDouble() / echantillonReussite.size
+        }
         val joursDepuis = ((maintenantEpochMs - triees.first().debutEpochMs) / JOUR_MS).toInt().coerceAtLeast(0)
 
-        // Évolution de vitesse sur les sorties GPS (3 dernières vs précédentes, ou vs profil défaut)
-        val toutesGps = terminees.filter { (it.distanceMetres ?: 0) >= 300 && it.dureeSecondes >= 180 }
-        val vitesseMoyenneRecente = if (toutesGps.isNotEmpty()) {
-            val top = toutesGps.take(4)
-            val d = top.sumOf { it.distanceMetres ?: 0 }
-            val t = top.sumOf { it.dureeSecondes }
-            if (t > 0) (d.toDouble() / t) * 3.6 else null
-        } else {
-            null
+        // Évolution de vitesse : plage des 10 derniers jours vs plage des 10 jours précédents
+        // (repli sur les sorties GPS récentes vs plus anciennes, puis vs profil par défaut)
+        val toutesGps = terminees.filter { estValideGps(it) }
+        val vitesseMoyenneRecente = when {
+            plageActuelleGps.isNotEmpty() -> vitesseMoyenneKmh(plageActuelleGps)
+            toutesGps.isNotEmpty() -> vitesseMoyenneKmh(toutesGps.take(4))
+            else -> null
         }
         val gainVitessePourcent: Int? = when {
+            plageActuelleGps.isNotEmpty() && plagePrecedenteGps.isNotEmpty() -> {
+                val vRec = vitesseMoyenneKmh(plageActuelleGps)
+                val vAnc = vitesseMoyenneKmh(plagePrecedenteGps)
+                if (vRec != null && vAnc != null && vAnc > 0.1) (((vRec - vAnc) / vAnc) * 100.0).roundToInt() else null
+            }
             toutesGps.size >= 4 -> {
-                val rec = toutesGps.take(2)
-                val anc = toutesGps.drop(2).take(4)
-                val vRec = rec.sumOf { it.distanceMetres ?: 0 }.toDouble() / rec.sumOf { it.dureeSecondes }
-                val vAnc = anc.sumOf { it.distanceMetres ?: 0 }.toDouble() / anc.sumOf { it.dureeSecondes }
-                if (vAnc > 0.1) (((vRec - vAnc) / vAnc) * 100.0).roundToInt() else null
+                val vRec = vitesseMoyenneKmh(toutesGps.take(2))
+                val vAnc = vitesseMoyenneKmh(toutesGps.drop(2).take(4))
+                if (vRec != null && vAnc != null && vAnc > 0.1) (((vRec - vAnc) / vAnc) * 100.0).roundToInt() else null
             }
             else -> {
                 val baseFooting = ProfilVitesses.DEFAUT.getValue(Allure.FOOTING)
@@ -142,34 +146,35 @@ object AnalyseurProgression {
         val vitesseFooting = vitesses.vitesseKmh(Allure.FOOTING)
         val nbTerminees = terminees.size
 
-        // 1. Estimation du niveau actuel
+        // 1. Estimation du niveau actuel (seuils calibrés sur des plages de 10 jours)
         var niveau = when {
             nbTerminees >= 10 && tauxReussite >= 0.80 &&
-                (dureeMax >= 45 * 60 || minutesParSem >= 150) &&
-                (sortiesParSem >= 3.5 || vitesseFooting >= 10.5 || (vitesseMoyenneRecente ?: 0.0) >= 10.2) ->
+                (dureeMax >= 45 * 60 || minutes10j >= 210) &&
+                (sorties10j >= 5 || vitesseFooting >= 10.5 || (vitesseMoyenneRecente ?: 0.0) >= 10.2) ->
                 Niveau.CONFIRME
 
             nbTerminees >= 5 && tauxReussite >= 0.75 &&
-                (dureeMax >= 32 * 60 || minutesParSem >= 95 || (sortiesParSem >= 3.2 && dureeMax >= 25 * 60) || vitesseFooting >= 9.2) ->
+                (dureeMax >= 32 * 60 || minutes10j >= 135 || (sorties10j >= 5 && dureeMax >= 25 * 60) || vitesseFooting >= 9.2) ->
                 Niveau.INTERMEDIAIRE
 
-            nbTerminees >= 3 && (dureeMax >= 22 * 60 || minutesParSem >= 55 || vitesseFooting >= 8.4) ->
+            nbTerminees >= 3 && (dureeMax >= 22 * 60 || minutes10j >= 80 || vitesseFooting >= 8.4) ->
                 Niveau.DEBUTANT
 
             else -> Niveau.TRES_DEBUTANT
         }
 
-        // Longue pause (> 28 jours) : on redescend d'un cran en douceur pour éviter la blessure.
-        if (joursDepuis >= 28 && niveau.ordinal > 0) {
+        // Deux plages complètes de 10 jours sans sortie (≥ 20 j) : on redescend d'un cran en douceur.
+        if (joursDepuis >= 2 * FENETRE_JOURS && niveau.ordinal > 0) {
             niveau = Niveau.entries[niveau.ordinal - 1]
         }
 
-        // 2. Tendance et coefficient d'adaptation de charge
+        // 2. Tendance et coefficient d'adaptation de charge sur la plage glissante de 10 jours
         val grosElan = nbTerminees >= 3 && tauxReussite >= 0.85 &&
-            (sortiesParSem >= 4.2 || ((gainVitessePourcent ?: 0) >= 10 && sortiesParSem >= 3.0) || minutesParSem >= 140)
+            (sorties10j >= 6 || ((gainVitessePourcent ?: 0) >= 10 && sorties10j >= 4) || minutes10j >= 200)
         val elanModere = nbTerminees >= 3 && tauxReussite >= 0.80 &&
-            (sortiesParSem >= 3.3 || (gainVitessePourcent ?: 0) >= 6)
-        val repriseNecessaire = joursDepuis >= 14 || (dixDernieres.size >= 3 && tauxReussite < 0.65)
+            (sorties10j >= 5 || ((gainVitessePourcent ?: 0) >= 6 && sorties10j >= 3))
+        val repriseNecessaire = joursDepuis >= FENETRE_JOURS ||
+            (echantillonReussite.size >= 3 && tauxReussite < 0.65)
 
         val (tendance, coeff, etiquette, raison) = when {
             nbTerminees < 3 && !repriseNecessaire -> Quad(
@@ -182,8 +187,8 @@ object AnalyseurProgression {
                 TendanceCharge.REPRISE_DOUCE,
                 0.85,
                 "−15 %",
-                if (joursDepuis >= 14) {
-                    "Dernière sortie il y a $joursDepuis jours : séances allégées de 15 % pour relancer en douceur."
+                if (joursDepuis >= FENETRE_JOURS) {
+                    "Aucune sortie sur les 10 derniers jours (dernière il y a $joursDepuis jours) : séances allégées de 15 % pour relancer en douceur."
                 } else {
                     "Plusieurs sorties arrêtées récemment (${(tauxReussite * 100).roundToInt()} % terminées) : charge allégée pour retrouver de l'aisance."
                 },
@@ -192,25 +197,19 @@ object AnalyseurProgression {
                 TendanceCharge.MONTEE,
                 1.25,
                 "+25 %",
-                construireRaisonMontee(sortiesParSem, gainVitessePourcent, niveau, "+25 %"),
+                construireRaisonMontee(sorties10j, minutes10j, gainVitessePourcent, niveau, "+25 %"),
             )
             elanModere -> Quad(
                 TendanceCharge.MONTEE,
                 1.15,
                 "+15 %",
-                construireRaisonMontee(sortiesParSem, gainVitessePourcent, niveau, "+15 %"),
+                construireRaisonMontee(sorties10j, minutes10j, gainVitessePourcent, niveau, "+15 %"),
             )
             else -> Quad(
                 TendanceCharge.STABLE,
                 1.0,
                 null,
-                String.format(
-                    Locale.FRANCE,
-                    "Rythme régulier (%.1f sorties/sem., %d min/sem.) : progression calibrée sur le niveau %s.",
-                    sortiesParSem,
-                    minutesParSem,
-                    niveau.libelle,
-                ),
+                "Rythme régulier ($sorties10j sortie${if (sorties10j > 1) "s" else ""}, $minutes10j min sur 10 j) : progression calibrée sur le niveau ${niveau.libelle}.",
             )
         }
 
@@ -218,10 +217,9 @@ object AnalyseurProgression {
             niveauEstime = niveau,
             tendance = tendance,
             coefficientCharge = coeff,
-            sorties4Semaines = sorties4Sem,
-            sortiesParSemaine = (sortiesParSem * 10.0).roundToInt() / 10.0,
-            minutesParSemaine = minutesParSem,
-            kmParSemaine = kmParSem,
+            sorties10Jours = sorties10j,
+            minutes10Jours = minutes10j,
+            km10Jours = km10j,
             dureeMaxSecondes = dureeMax,
             tauxReussitePourcent = (tauxReussite * 100).roundToInt(),
             vitesseMoyenneKmh = vitesseMoyenneRecente?.let { (it * 10.0).roundToInt() / 10.0 },
@@ -355,19 +353,31 @@ object AnalyseurProgression {
     }
 
     private fun construireRaisonMontee(
-        sortiesParSem: Double,
+        sorties10j: Int,
+        minutes10j: Int,
         gainVitessePourcent: Int?,
         niveau: Niveau,
         bonus: String,
     ): String = buildString {
         val morceaux = mutableListOf<String>()
-        if (sortiesParSem >= 3.3) morceaux += String.format(Locale.FRANCE, "%.1f sorties/sem.", sortiesParSem)
+        when {
+            sorties10j >= 5 -> morceaux += "$sorties10j sorties / 10 j"
+            minutes10j >= 200 -> morceaux += "$minutes10j min / 10 j"
+        }
         if (gainVitessePourcent != null && gainVitessePourcent >= 5) morceaux += "+$gainVitessePourcent % de vitesse"
         if (morceaux.isNotEmpty()) {
             append(morceaux.joinToString(" et "))
             append(" : ")
         }
         append("niveau ${niveau.libelle} et séances renforcées ($bonus).")
+    }
+
+    private fun estValideGps(s: Sortie): Boolean = (s.distanceMetres ?: 0) >= 300 && s.dureeSecondes >= 180
+
+    private fun vitesseMoyenneKmh(sorties: List<Sortie>): Double? {
+        val d = sorties.sumOf { it.distanceMetres ?: 0 }
+        val t = sorties.sumOf { it.dureeSecondes }
+        return if (t > 0 && d > 0) (d.toDouble() / t) * 3.6 else null
     }
 
     private fun distanceNiveau(candidat: Niveau, estime: Niveau, tendance: TendanceCharge): Int {

@@ -313,11 +313,12 @@ private fun CarteProgression(
                 }
             }
 
-            if (profil.sorties4Semaines > 0) {
+            if (profil.sorties10Jours > 0) {
+                val labelSorties = if (profil.sorties10Jours > 1) "${profil.sorties10Jours} sorties" else "1 sortie"
                 val stats = buildList {
-                    add(String.format(Locale.FRANCE, "%.1f sorties/sem.", profil.sortiesParSemaine))
-                    add("${profil.minutesParSemaine} min/sem.")
-                    profil.kmParSemaine?.let { add(String.format(Locale.FRANCE, "%.1f km/sem.", it)) }
+                    add("$labelSorties / 10 j")
+                    add("${profil.minutes10Jours} min")
+                    profil.km10Jours?.let { add(String.format(Locale.FRANCE, "%.1f km", it)) }
                 }.joinToString(" · ")
                 Text(stats, style = MaterialTheme.typography.titleSmall, color = Washi.sumi)
             }

@@ -100,4 +100,38 @@ class ProgressionTest {
         assertEquals(Niveau.CONFIRME, rec.profil.niveauEstime)
         assertEquals(Niveau.CONFIRME, rec.plansTries.first().niveau)
     }
+
+    @Test
+    fun `analyse glissante compare la plage de 10 jours a la plage precedente de 10 jours`() {
+        // Plage courante [J-10, J] : 3 sorties (90 min, 15,0 km à 10,0 km/h)
+        // Plage précédente [J-20, J-10[ : 3 sorties (90 min, 13,2 km à 8,8 km/h → +14 % de vitesse)
+        val journal = listOf(
+            sortie(1, "Sortie A", dureeMin = 30, distanceMetres = 5000),
+            sortie(5, "Sortie B", dureeMin = 30, distanceMetres = 5000),
+            sortie(9, "Sortie C", dureeMin = 30, distanceMetres = 5000),
+            sortie(12, "Sortie D", dureeMin = 30, distanceMetres = 4400),
+            sortie(15, "Sortie E", dureeMin = 30, distanceMetres = 4400),
+            sortie(19, "Sortie F", dureeMin = 30, distanceMetres = 4400),
+        )
+        val p = AnalyseurProgression.analyser(journal, ProfilVitesses(), maintenant)
+        assertEquals(3, p.sorties10Jours)
+        assertEquals(90, p.minutes10Jours)
+        assertEquals(15.0, p.km10Jours)
+        assertEquals(14, p.gainVitessePourcent)
+        assertEquals(TendanceCharge.MONTEE, p.tendance)
+        assertEquals(1.15, p.coefficientCharge)
+    }
+
+    @Test
+    fun `absence de sortie sur la plage de 10 jours declenche la reprise douce`() {
+        val journal = listOf(
+            sortie(11, "Endurance", dureeMin = 30),
+            sortie(14, "Endurance", dureeMin = 30),
+            sortie(17, "Endurance", dureeMin = 30),
+        )
+        val p = AnalyseurProgression.analyser(journal, ProfilVitesses(), maintenant)
+        assertEquals(0, p.sorties10Jours)
+        assertEquals(TendanceCharge.REPRISE_DOUCE, p.tendance)
+        assertEquals(0.85, p.coefficientCharge)
+    }
 }
