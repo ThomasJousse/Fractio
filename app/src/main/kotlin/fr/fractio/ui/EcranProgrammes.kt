@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.appli
+import fr.fractio.core.AnalyseurProgression
 import fr.fractio.core.Bloc
 import fr.fractio.core.Catalogue
 import fr.fractio.core.CategorieCircuit
@@ -74,12 +76,15 @@ import fr.fractio.core.Duree
 import fr.fractio.core.Etape
 import fr.fractio.core.Niveau
 import fr.fractio.core.PlanEntrainement
+import fr.fractio.core.Recommandation
 import fr.fractio.core.Seance
 import fr.fractio.core.SeancePlan
 import fr.fractio.core.SemainePlan
+import fr.fractio.core.TendanceCharge
 import fr.fractio.core.TypePartie
 import fr.fractio.core.dureeSecondes
 import fr.fractio.core.miseAPlat
+import java.util.Locale
 
 private enum class SectionCatalogue { PLANS, CIRCUITS }
 
@@ -88,6 +93,8 @@ private enum class SectionCatalogue { PLANS, CIRCUITS }
 private fun Niveau.couleurs(): Triple<Color, Color, Color> = when (this) {
     Niveau.TRES_DEBUTANT -> Triple(Washi.matchaPale, Washi.matcha, Washi.matchaFonce)
     Niveau.DEBUTANT -> Triple(Washi.mizuPale, Washi.mizu, Washi.mizuFonce)
+    Niveau.INTERMEDIAIRE -> Triple(Washi.kuchinashiPale, Washi.kuchinashi, Washi.kuchinashiFonce)
+    Niveau.CONFIRME -> Triple(Washi.fujiPale, Washi.fuji, Washi.fujiFonce)
 }
 
 private fun estFaite(
@@ -108,20 +115,24 @@ fun EcranProgrammes(
     val depot = context.appli.depot
     val reglages = context.appli.reglages
     val journal by depot.journal.collectAsStateWithLifecycle(initialValue = emptyList())
+    val vitesses by reglages.profilVitesses.collectAsStateWithLifecycle()
     val cochees by reglages.seancesCochees.collectAsStateWithLifecycle()
     val decochees by reglages.seancesDecochees.collectAsStateWithLifecycle()
     val nomsTermines = remember(journal) { journal.filter { it.terminee }.map { it.nomSeance }.toSet() }
+    val recommandation = remember(journal, vitesses, cochees, decochees) {
+        AnalyseurProgression.recommander(journal, vitesses, cochees, decochees, System.currentTimeMillis())
+    }
 
     var section by rememberSaveable { mutableStateOf(SectionCatalogue.PLANS) }
     var filtreNiveau by rememberSaveable { mutableStateOf<Niveau?>(null) }
     var filtreCategorie by rememberSaveable { mutableStateOf<CategorieCircuit?>(null) }
     var circuitOuvert by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val plansFiltres = remember(filtreNiveau) {
-        Catalogue.plans.filter { filtreNiveau == null || it.niveau == filtreNiveau }
+    val plansFiltres = remember(filtreNiveau, recommandation.plansTries) {
+        recommandation.plansTries.filter { filtreNiveau == null || it.niveau == filtreNiveau }
     }
-    val circuitsFiltres = remember(filtreNiveau, filtreCategorie) {
-        Catalogue.circuits.filter {
+    val circuitsFiltres = remember(filtreNiveau, filtreCategorie, recommandation.circuitsTries) {
+        recommandation.circuitsTries.filter {
             (filtreNiveau == null || it.niveau == filtreNiveau) &&
                 (filtreCategorie == null || it.categorie == filtreCategorie)
         }
@@ -135,9 +146,18 @@ fun EcranProgrammes(
         item(key = "bandeau") {
             Bandeau(
                 titre = "Programmes",
-                sousTitre = "Plans progressifs et circuits · Très débutant à débutant",
+                sousTitre = "Évolutif · du très débutant au confirmé",
                 fond = Washi.matchaPale,
                 modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        item(key = "progression") {
+            CarteProgression(
+                recommandation = recommandation,
+                onDemarrer = onDemarrer,
+                onOuvrirPlan = onOuvrirPlan,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
 
@@ -168,8 +188,9 @@ fun EcranProgrammes(
                 )
                 for (n in Niveau.entries) {
                     val (_, moyen, _) = n.couleurs()
+                    val libelle = if (n == recommandation.profil.niveauEstime) "${n.libelle} ★" else n.libelle
                     PastilleFiltre(
-                        texte = n.libelle,
+                        texte = libelle,
                         selectionne = filtreNiveau == n,
                         fondActif = moyen,
                         encreActive = Washi.sumi,
@@ -240,6 +261,113 @@ fun EcranProgrammes(
                         onPersonnaliser = { onPersonnaliser(circuit.seance) },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarteProgression(
+    recommandation: Recommandation,
+    onDemarrer: (Seance) -> Unit,
+    onOuvrirPlan: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val profil = recommandation.profil
+    val conseil = recommandation.seanceDuJour
+    val etapes = remember(conseil.seance) { conseil.seance.miseAPlat() }
+    val (paleTendance, vifTendance) = when (profil.tendance) {
+        TendanceCharge.MONTEE -> Washi.sakuraPale to Washi.ume
+        TendanceCharge.REPRISE_DOUCE -> Washi.sangoPale to Washi.sangoFonce
+        TendanceCharge.STABLE -> Washi.mizuPale to Washi.mizuFonce
+        TendanceCharge.DEMARRAGE -> Washi.fujiPale to Washi.fujiFonce
+    }
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BadgeNiveau(profil.niveauEstime)
+                Surface(shape = RoundedCornerShape(50), color = paleTendance) {
+                    Text(
+                        profil.tendance.libelle,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = vifTendance,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                val gain = profil.gainVitessePourcent
+                if (gain != null && gain >= 3) {
+                    Surface(shape = RoundedCornerShape(50), color = Washi.matchaPale) {
+                        Text(
+                            "+$gain % vitesse",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Washi.matchaFonce,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            if (profil.sorties4Semaines > 0) {
+                val stats = buildList {
+                    add(String.format(Locale.FRANCE, "%.1f sorties/sem.", profil.sortiesParSemaine))
+                    add("${profil.minutesParSemaine} min/sem.")
+                    profil.kmParSemaine?.let { add(String.format(Locale.FRANCE, "%.1f km/sem.", it)) }
+                }.joinToString(" · ")
+                Text(stats, style = MaterialTheme.typography.titleSmall, color = Washi.sumi)
+            }
+            Text(profil.raison, style = MaterialTheme.typography.bodySmall, color = Washi.sumiDoux)
+
+            // Séance conseillée du jour
+            Surface(
+                onClick = { conseil.planIdAssocie?.let(onOuvrirPlan) ?: onDemarrer(conseil.seance) },
+                shape = MaterialTheme.shapes.medium,
+                color = paleTendance,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("Conseillée aujourd'hui", style = MaterialTheme.typography.labelMedium, color = vifTendance)
+                                conseil.badgeAdaptation?.let { badge ->
+                                    Surface(shape = RoundedCornerShape(50), color = Washi.voile) {
+                                        Text(
+                                            badge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Washi.sumi,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(conseil.titre, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "${conseil.contexte} · ${Duree.courte(conseil.seance.dureeTotaleSecondes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Washi.sumiDoux,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FilledIconButton(
+                            onClick = { onDemarrer(conseil.seance) },
+                            modifier = Modifier.size(48.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = Washi.sumi,
+                                contentColor = Washi.papier,
+                            ),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Démarrer la séance conseillée", modifier = Modifier.size(26.dp))
+                        }
+                    }
+                    Frise(etapes, hauteur = 10.dp)
                 }
             }
         }
@@ -553,14 +681,23 @@ fun EcranDetailPlan(
     val depot = context.appli.depot
     val reglages = context.appli.reglages
     val journal by depot.journal.collectAsStateWithLifecycle(initialValue = emptyList())
+    val vitesses by reglages.profilVitesses.collectAsStateWithLifecycle()
     val cochees by reglages.seancesCochees.collectAsStateWithLifecycle()
     val decochees by reglages.seancesDecochees.collectAsStateWithLifecycle()
     val nomsTermines = remember(journal) { journal.filter { it.terminee }.map { it.nomSeance }.toSet() }
+    val profil = remember(journal, vitesses) {
+        AnalyseurProgression.analyser(journal, vitesses, System.currentTimeMillis())
+    }
+    var adapterActive by rememberSaveable { mutableStateOf(true) }
     var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
     var semainesBascules by rememberSaveable { mutableStateOf(emptyList<Int>()) }
 
+    val coeffActif = if (adapterActive) profil.coefficientCharge else 1.0
     val faites = plan.toutesLesSeances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
     val prochaine = plan.toutesLesSeances.firstOrNull { !estFaite(it.seance, nomsTermines, cochees, decochees) }
+    val prochaineEffective = remember(prochaine, coeffActif) {
+        prochaine?.let { AnalyseurProgression.adapterSeance(it.seance, coeffActif) }
+    }
     val (pale, _, vif) = plan.niveau.couleurs()
 
     BackHandler(onBack = onRetour)
@@ -630,7 +767,30 @@ fun EcranDetailPlan(
                                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
                             )
 
-                            if (prochaine != null) {
+                            if (profil.etiquetteCharge != null) {
+                                Surface(shape = MaterialTheme.shapes.medium, color = Washi.voile) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                "Adaptation automatique (${profil.etiquetteCharge})",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = Washi.sumi,
+                                            )
+                                            Text(
+                                                "Ajuste les blocs et durées à ton volume récent.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Washi.sumiDoux,
+                                            )
+                                        }
+                                        Switch(checked = adapterActive, onCheckedChange = { adapterActive = it })
+                                    }
+                                }
+                            }
+
+                            if (prochaine != null && prochaineEffective != null) {
                                 Surface(
                                     shape = MaterialTheme.shapes.medium,
                                     color = Washi.voile,
@@ -647,14 +807,14 @@ fun EcranDetailPlan(
                                             )
                                             Text(prochaine.seance.nom, style = MaterialTheme.typography.titleMedium)
                                             Text(
-                                                "${prochaine.resume} · ${Duree.courte(prochaine.seance.dureeTotaleSecondes)}",
+                                                "${prochaine.resume} · ${Duree.courte(prochaineEffective.dureeTotaleSecondes)}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = Washi.sumiDoux,
                                             )
                                         }
                                         Spacer(Modifier.width(8.dp))
                                         Button(
-                                            onClick = { onDemarrer(prochaine.seance) },
+                                            onClick = { onDemarrer(prochaineEffective) },
                                             colors = ButtonDefaults.buttonColors(
                                                 containerColor = Washi.sumi,
                                                 contentColor = Washi.papier,
@@ -698,15 +858,21 @@ fun EcranDetailPlan(
                         val faiteParJournal = sp.seance.nom in nomsTermines
                         val faite = estFaite(sp.seance, nomsTermines, cochees, decochees)
                         val ouverte = seanceOuverte == sp.seance.id
+                        val seanceEffective = remember(sp.seance.id, coeffActif, faite) {
+                            if (faite) sp.seance else AnalyseurProgression.adapterSeance(sp.seance, coeffActif)
+                        }
+                        val badge = if (!faite && seanceEffective.id != sp.seance.id) profil.etiquetteCharge else null
                         CarteSeancePlan(
                             seancePlan = sp,
+                            seanceEffective = seanceEffective,
+                            badgeAdaptation = badge,
                             faite = faite,
                             estProchaine = prochaine?.seance?.id == sp.seance.id,
                             ouverte = ouverte,
                             onBasculerDetail = { seanceOuverte = if (ouverte) null else sp.seance.id },
                             onBasculerFaite = { reglages.basculerSeanceProgramme(sp.seance.id, faiteParJournal) },
-                            onDemarrer = { onDemarrer(sp.seance) },
-                            onPersonnaliser = { onPersonnaliser(sp.seance) },
+                            onDemarrer = { onDemarrer(seanceEffective) },
+                            onPersonnaliser = { onPersonnaliser(seanceEffective) },
                         )
                     }
                 }
@@ -771,6 +937,8 @@ private fun EnTeteSemaine(
 @Composable
 private fun CarteSeancePlan(
     seancePlan: SeancePlan,
+    seanceEffective: Seance,
+    badgeAdaptation: String?,
     faite: Boolean,
     estProchaine: Boolean,
     ouverte: Boolean,
@@ -779,8 +947,8 @@ private fun CarteSeancePlan(
     onDemarrer: () -> Unit,
     onPersonnaliser: () -> Unit,
 ) {
-    val seance = seancePlan.seance
-    val etapes = remember(seance.id) { seance.miseAPlat() }
+    val seance = seanceEffective
+    val etapes = remember(seance) { seance.miseAPlat() }
     val bordure = when {
         estProchaine -> BorderStroke(2.dp, Washi.ume)
         faite -> BorderStroke(1.dp, Washi.matcha)
@@ -821,11 +989,26 @@ private fun CarteSeancePlan(
                         Text("Séance ${seancePlan.numero} · ${seancePlan.titre}", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(seancePlan.resume, style = MaterialTheme.typography.bodyMedium, color = Washi.ume)
-                    Text(
-                        "${Duree.courte(seance.dureeTotaleSecondes)} · ${seance.nombreEtapesJouees} étapes",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Washi.sumiDoux,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "${Duree.courte(seance.dureeTotaleSecondes)} · ${seance.nombreEtapesJouees} étapes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Washi.sumiDoux,
+                        )
+                        if (badgeAdaptation != null) {
+                            Surface(shape = RoundedCornerShape(50), color = Washi.sakuraPale) {
+                                Text(
+                                    badgeAdaptation,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Washi.ume,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 FilledIconButton(

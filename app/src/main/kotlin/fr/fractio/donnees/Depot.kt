@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
+import java.util.concurrent.ConcurrentHashMap
 
 /** Accès aux séances et au journal, avec flux partagés pour éviter les flashs entre onglets. */
 class Depot(
@@ -30,6 +31,12 @@ class Depot(
         .build()
     private val seanceDao = base.seances()
     private val sortieDao = base.sorties()
+    private val temporaires = ConcurrentHashMap<String, Seance>()
+
+    /** Enregistre en mémoire une séance adaptée à la volée pour pouvoir la lancer sans encombrer Room. */
+    fun enregistrerTemporaire(seance: Seance) {
+        temporaires[seance.id] = seance
+    }
 
     val seances: SharedFlow<List<Seance>> = seanceDao.toutes()
         .map { liste -> liste.mapNotNull { it.versSeance() } }
@@ -41,7 +48,8 @@ class Depot(
 
     fun suivreSeance(id: String): Flow<Seance?> = seanceDao.suivre(id).map { it?.versSeance() }
 
-    suspend fun seance(id: String): Seance? = seanceDao.parId(id)?.versSeance() ?: Catalogue.seanceParId(id)
+    suspend fun seance(id: String): Seance? =
+        seanceDao.parId(id)?.versSeance() ?: temporaires[id] ?: Catalogue.seanceParId(id)
 
     suspend fun enregistrer(seance: Seance) {
         val ordre = seanceDao.parId(seance.id)?.ordre ?: System.currentTimeMillis()

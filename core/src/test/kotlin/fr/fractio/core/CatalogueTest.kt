@@ -14,8 +14,8 @@ class CatalogueTest {
             assertTrue(Catalogue.plans.any { it.niveau == niveau }, "Aucun plan pour $niveau")
             assertTrue(Catalogue.circuits.any { it.niveau == niveau }, "Aucun circuit pour $niveau")
         }
-        assertTrue(Catalogue.plans.size >= 4)
-        assertTrue(Catalogue.circuits.size >= 14)
+        assertTrue(Catalogue.plans.size >= 7)
+        assertTrue(Catalogue.circuits.size >= 22)
     }
 
     @Test
@@ -61,10 +61,12 @@ class CatalogueTest {
 
             val etapes = seance.miseAPlat()
             assertEquals(seance.dureeTotaleSecondes, etapes.last().finSecondes)
-            assertTrue(seance.dureeTotaleSecondes in 15 * 60..45 * 60, "Durée inattendue pour ${seance.nom} : ${seance.dureeTotaleSecondes}s")
+            assertTrue(seance.dureeTotaleSecondes in 15 * 60..80 * 60, "Durée inattendue pour ${seance.nom} : ${seance.dureeTotaleSecondes}s")
 
             // Allures adaptées au niveau
-            assertTrue(etapes.none { it.allure == Allure.SPRINT }, "Pas de sprint en débutant (${seance.nom})")
+            if (niveau != Niveau.CONFIRME) {
+                assertTrue(etapes.none { it.allure == Allure.SPRINT }, "Pas de sprint avant Confirmé (${seance.nom})")
+            }
             if (niveau == Niveau.TRES_DEBUTANT) {
                 assertTrue(
                     etapes.all { it.allure == Allure.MARCHE || it.allure == Allure.FOOTING },

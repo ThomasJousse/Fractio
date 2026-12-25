@@ -71,8 +71,9 @@ class InterfaceTest {
         attendreTexte("Programmes")
         compose.onNodeWithText("Programmes", useUnmergedTree = true).performClick()
 
-        // Vue Plans : ouvrir « Premiers pas : 0 → 15 min »
-        attendreTexte("Premiers pas : 0 → 15 min")
+        // Vue Plans : faire défiler jusqu'à « Premiers pas : 0 → 15 min » et l'ouvrir
+        val listePlans = compose.onAllNodes(hasScrollAction())[0]
+        listePlans.performScrollToNode(hasText("Premiers pas : 0 → 15 min"))
         compose.onNodeWithText("Premiers pas : 0 → 15 min", useUnmergedTree = true).performClick()
         attendreTexte("Semaine 1 · Apprivoiser la foulée")
         attendreTexte("0 / 12 séances terminées")
@@ -87,6 +88,7 @@ class InterfaceTest {
         liste.performScrollToNode(hasText("Circuit Découverte 30/90"))
         compose.onNodeWithText("Circuit Découverte 30/90", useUnmergedTree = true).performClick()
         attendreTexte("Copier dans mes séances")
+        liste.performScrollToNode(hasText("Copier dans mes séances"))
         compose.onNodeWithText("Copier dans mes séances", useUnmergedTree = true).performClick()
 
         // L'éditeur s'ouvre sur la copie, puis retour sur « Séances » où elle apparaît

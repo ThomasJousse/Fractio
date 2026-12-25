@@ -1,9 +1,11 @@
 package fr.fractio.core
 
-/** Niveau de difficulté des programmes et circuits (extensible vers Intermédiaire / Avancé). */
+/** Niveau de difficulté des programmes et circuits, du tout débutant au confirmé. */
 enum class Niveau(val libelle: String, val description: String) {
     TRES_DEBUTANT("Très débutant", "Reprise ou tout premiers pas, beaucoup de marche"),
     DEBUTANT("Débutant", "Progression douce jusqu'à 30 min en continu et premier fractionné"),
+    INTERMEDIAIRE("Intermédiaire", "Sorties 35 à 50 min, seuil Tempo et fractionné structuré"),
+    CONFIRME("Confirmé", "VMA soutenue, blocs au seuil et sorties longues 55 à 70 min"),
 }
 
 /** Famille d'un circuit à la carte. */
@@ -66,6 +68,9 @@ object Catalogue {
         planMarcheActive(),
         planObjectif30Min(),
         planFractionneDoux(),
+        planObjectif45Min(),
+        planVitesse5Km(),
+        planConfirmeVma(),
     )
 
     val circuits: List<Circuit> = listOf(
@@ -314,6 +319,139 @@ object Catalogue {
             description = "La sortie socle pour construire l'endurance sans fatigue excessive : respiration calme du début à la fin.",
             echauffement = listOf(etape("ech", 5 * 60, Allure.MARCHE)),
             corps = listOf(etape("c1", 30 * 60, Allure.FOOTING)),
+            retourAuCalme = listOf(etape("ret", 5 * 60, Allure.MARCHE)),
+        ),
+
+        // ─── Intermédiaire ───────────────────────────────────────────────────
+        circuit(
+            id = "cat-circuit-10x1-45",
+            nom = "Fractionné 10 × 1 min / 45 s",
+            niveau = Niveau.INTERMEDIAIRE,
+            categorie = CategorieCircuit.FRACTIONNE_DOUX,
+            resume = "10 × (1 min Vite / 45 s Footing)",
+            description = "Un fractionné rythmique avec récupération active en footing léger pour développer ta VMA.",
+            echauffement = listOf(etape("ech", 10 * 60, Allure.FOOTING)),
+            corps = listOf(
+                bloc(
+                    "corps-1",
+                    repetitions = 10,
+                    etape("c1", 60, Allure.VITE),
+                    etape("c2", 45, Allure.FOOTING),
+                ),
+            ),
+            retourAuCalme = listOf(etape("ret", 5 * 60, Allure.MARCHE)),
+        ),
+        circuit(
+            id = "cat-circuit-pyramide-12321",
+            nom = "Pyramide 1-2-3-2-1 min",
+            niveau = Niveau.INTERMEDIAIRE,
+            categorie = CategorieCircuit.FRACTIONNE_DOUX,
+            resume = "1 min · 2 min · 3 min · 2 min · 1 min",
+            description = "Séance phare d'allure variée : Vite sur les courtes, Tempo sur le sommet de 3 minutes.",
+            echauffement = listOf(etape("ech", 10 * 60, Allure.FOOTING)),
+            corps = listOf(
+                etape("c1", 60, Allure.VITE),
+                etape("c2", 60, Allure.FOOTING),
+                etape("c3", 120, Allure.VITE),
+                etape("c4", 90, Allure.FOOTING),
+                etape("c5", 180, Allure.TEMPO),
+                etape("c6", 90, Allure.FOOTING),
+                etape("c7", 120, Allure.VITE),
+                etape("c8", 60, Allure.FOOTING),
+                etape("c9", 60, Allure.VITE),
+            ),
+            retourAuCalme = listOf(etape("ret", 6 * 60, Allure.FOOTING)),
+        ),
+        circuit(
+            id = "cat-circuit-seuil-2x8",
+            nom = "Seuil 2 × 8 min Tempo",
+            niveau = Niveau.INTERMEDIAIRE,
+            categorie = CategorieCircuit.VARIATIONS,
+            resume = "2 × (8 min Tempo / 3 min Footing)",
+            description = "Repousse ton seuil d'endurance active avec deux blocs réguliers à allure soutenue.",
+            echauffement = listOf(etape("ech", 10 * 60, Allure.FOOTING)),
+            corps = listOf(
+                bloc(
+                    "corps-1",
+                    repetitions = 2,
+                    etape("c1", 8 * 60, Allure.TEMPO),
+                    etape("c2", 3 * 60, Allure.FOOTING),
+                ),
+            ),
+            retourAuCalme = listOf(etape("ret", 5 * 60, Allure.MARCHE)),
+        ),
+        circuit(
+            id = "cat-circuit-endurance-45",
+            nom = "Endurance 45 min",
+            niveau = Niveau.INTERMEDIAIRE,
+            categorie = CategorieCircuit.ENDURANCE,
+            resume = "45 min de Footing régulier",
+            description = "Sortie longue fondamentale pour consolider le foncier et préparer un 10 km.",
+            echauffement = listOf(etape("ech", 5 * 60, Allure.MARCHE)),
+            corps = listOf(etape("c1", 45 * 60, Allure.FOOTING)),
+            retourAuCalme = listOf(etape("ret", 5 * 60, Allure.MARCHE)),
+        ),
+
+        // ─── Confirmé ────────────────────────────────────────────────────────
+        circuit(
+            id = "cat-circuit-vma-2x8-30-30",
+            nom = "VMA 2 × (8 × 30/30)",
+            niveau = Niveau.CONFIRME,
+            categorie = CategorieCircuit.FRACTIONNE_DOUX,
+            resume = "2 séries de 8 × (30 s Vite / 30 s Footing)",
+            description = "Deux blocs de VMA courte séparés par 3 min de récupération en footing pour un gros travail cardio.",
+            echauffement = listOf(etape("ech", 12 * 60, Allure.FOOTING)),
+            corps = listOf(
+                bloc("corps-1", 8, etape("a1", 30, Allure.VITE), etape("r1", 30, Allure.FOOTING)),
+                etape("recup", 3 * 60, Allure.FOOTING),
+                bloc("corps-2", 8, etape("a2", 30, Allure.VITE), etape("r2", 30, Allure.FOOTING)),
+            ),
+            retourAuCalme = listOf(etape("ret", 6 * 60, Allure.FOOTING)),
+        ),
+        circuit(
+            id = "cat-circuit-seuil-3x8",
+            nom = "Seuil 3 × 8 min Tempo",
+            niveau = Niveau.CONFIRME,
+            categorie = CategorieCircuit.VARIATIONS,
+            resume = "3 × (8 min Tempo / 2 min 30 Footing)",
+            description = "Séance de référence 10 km : 24 minutes cumulées à allure seuil soutenue.",
+            echauffement = listOf(etape("ech", 12 * 60, Allure.FOOTING)),
+            corps = listOf(
+                bloc("corps-1", 3, etape("c1", 8 * 60, Allure.TEMPO), etape("c2", 150, Allure.FOOTING)),
+            ),
+            retourAuCalme = listOf(etape("ret", 6 * 60, Allure.FOOTING)),
+        ),
+        circuit(
+            id = "cat-circuit-fartlek-progressif",
+            nom = "Fartlek progressif 45 min",
+            niveau = Niveau.CONFIRME,
+            categorie = CategorieCircuit.VARIATIONS,
+            resume = "4 × (3 min Tempo / 1 min Vite / 2 min Footing)",
+            description = "Enchaînement exigeant avec relance en fin de bloc Tempo pour habituer les jambes à finir fort.",
+            echauffement = listOf(etape("ech", 12 * 60, Allure.FOOTING)),
+            corps = listOf(
+                bloc(
+                    "corps-1",
+                    repetitions = 4,
+                    etape("c1", 3 * 60, Allure.TEMPO),
+                    etape("c2", 60, Allure.VITE),
+                    etape("c3", 2 * 60, Allure.FOOTING),
+                ),
+            ),
+            retourAuCalme = listOf(etape("ret", 8 * 60, Allure.FOOTING)),
+        ),
+        circuit(
+            id = "cat-circuit-sortie-longue-60",
+            nom = "Sortie longue 60 min",
+            niveau = Niveau.CONFIRME,
+            categorie = CategorieCircuit.ENDURANCE,
+            resume = "50 min Footing + 10 min Tempo final",
+            description = "Une heure complète dont 10 minutes en finition Tempo pour travailler la résistance musculaire.",
+            echauffement = listOf(etape("ech", 5 * 60, Allure.FOOTING)),
+            corps = listOf(
+                etape("c1", 45 * 60, Allure.FOOTING),
+                etape("c2", 10 * 60, Allure.TEMPO),
+            ),
             retourAuCalme = listOf(etape("ret", 5 * 60, Allure.MARCHE)),
         ),
     )
@@ -919,6 +1057,449 @@ object Catalogue {
                             "Régularité du premier au sixième passage : belle séance complète !",
                             listOf(etape("$pid-s4-3-ech", 10 * 60, Allure.FOOTING)),
                             listOf(bloc("$pid-s4-3-b", 6, etape("$pid-s4-3-a", 60, Allure.VITE), etape("$pid-s4-3-r", 60, Allure.MARCHE))),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    private fun planObjectif45Min(): PlanEntrainement {
+        val pid = "cat-plan-objectif-45"
+        fun s(sem: Int, num: Int, titre: String, resume: String, conseil: String, ech: List<Element>, corps: List<Element>): SeancePlan {
+            val sid = "$pid-s$sem-$num"
+            return SeancePlan(
+                numero = num,
+                titre = titre,
+                resume = resume,
+                conseil = conseil,
+                seance = Seance(
+                    id = sid,
+                    nom = "Objectif 45 min · S$sem·$num",
+                    echauffement = ech,
+                    corps = corps,
+                    retourAuCalme = listOf(etape("$sid-ret", 5 * 60, Allure.MARCHE)),
+                ),
+            )
+        }
+
+        return PlanEntrainement(
+            id = pid,
+            nom = "Objectif 45 min / 10 km",
+            niveau = Niveau.INTERMEDIAIRE,
+            objectif = "Courir 45 à 50 minutes à l'aise et structurer sa semaine",
+            description = "Pensé pour passer un cap après les 30 minutes : 1 séance de rythme, 1 séance Tempo et 1 sortie longue par semaine.",
+            frequence = "4 semaines · 3 séances / sem.",
+            semaines = listOf(
+                SemainePlan(
+                    numero = 1,
+                    titre = "Installer le volume",
+                    conseil = "Garde la sortie longue 100 % en aisance : c'est elle qui te fait progresser.",
+                    seances = listOf(
+                        s(
+                            1, 1, "Relances 8 × 1 min",
+                            "8 × (1 min Vite / 1 min Footing)",
+                            "Récupération active en footing très léger plutôt qu'en marchant.",
+                            listOf(etape("$pid-s1-1-ech", 10 * 60, Allure.FOOTING)),
+                            listOf(bloc("$pid-s1-1-b", 8, etape("$pid-s1-1-a", 60, Allure.VITE), etape("$pid-s1-1-r", 60, Allure.FOOTING))),
+                        ),
+                        s(
+                            1, 2, "Tempo 2 × 6 min",
+                            "2 × (6 min Tempo / 2 min Footing)",
+                            "Allure soutenue mais régulière sur les deux blocs.",
+                            listOf(etape("$pid-s1-2-ech", 10 * 60, Allure.FOOTING)),
+                            listOf(bloc("$pid-s1-2-b", 2, etape("$pid-s1-2-a", 360, Allure.TEMPO), etape("$pid-s1-2-r", 120, Allure.FOOTING))),
+                        ),
+                        s(
+                            1, 3, "Sortie longue 35 min",
+                            "35 min Footing continu",
+                            "Allure confortable du début à la fin.",
+                            listOf(etape("$pid-s1-3-ech", 5 * 60, Allure.MARCHE)),
+                            listOf(etape("$pid-s1-3-c", 35 * 60, Allure.FOOTING)),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 2,
+                    titre = "Allonger le Tempo",
+                    conseil = "Reste fluide sur les appuis lors des passages en allure Tempo.",
+                    seances = listOf(
+                        s(
+                            2, 1, "Dix fois 45/45 actif",
+                            "10 × (45 s Vite / 45 s Footing)",
+                            "Rythme vif et constant sur les 10 répétitions.",
+                            listOf(etape("$pid-s2-1-ech", 10 * 60, Allure.FOOTING)),
+                            listOf(bloc("$pid-s2-1-b", 10, etape("$pid-s2-1-a", 45, Allure.VITE), etape("$pid-s2-1-r", 45, Allure.FOOTING))),
+                        ),
+                        s(
+                            2, 2, "Tempo 2 × 8 min",
+                            "2 × (8 min Tempo / 2 min 30 Footing)",
+                            "Ne pars pas trop vite sur les 2 premières minutes de chaque bloc.",
+                            listOf(etape("$pid-s2-2-ech", 10 * 60, Allure.FOOTING)),
+                            listOf(bloc("$pid-s2-2-b", 2, etape("$pid-s2-2-a", 480, Allure.TEMPO), etape("$pid-s2-2-r", 150, Allure.FOOTING))),
+                        ),
+                        s(
+                            2, 3, "Sortie longue 40 min",
+                            "40 min Footing continu",
+                            "Tu franchis les 40 minutes en contrôle total.",
+                            listOf(etape("$pid-s2-3-ech", 5 * 60, Allure.MARCHE)),
+                            listOf(etape("$pid-s2-3-c", 40 * 60, Allure.FOOTING)),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 3,
+                    titre = "Monter en puissance",
+                    conseil = "C'est la semaine la plus dense du cycle : dors bien et bois suffisamment.",
+                    seances = listOf(
+                        s(
+                            3, 1, "Blocs de 2 min Vite",
+                            "5 × (2 min Vite / 1 min 30 Footing)",
+                            "Apprends à doser une accélération de 2 minutes complètes.",
+                            listOf(etape("$pid-s3-1-ech", 10 * 60, Allure.FOOTING)),
+                            listOf(bloc("$pid-s3-1-b", 5, etape("$pid-s3-1-a", 120, Allure.VITE), etape("$pid-s3-1-r", 90, Allure.FOOTING))),
+                        ),
+                        s(
+                            3, 2, "Seuil continu 15 min",
+                            "15 min Tempo continu",
+                            "Un quart d'heure régulier : laisse l'annonce de mi-étape te guider.",
+                            listOf(etape("$pid-s3-2-ech", 10 * 60, Allure.FOOTING)),
+                            listOf(etape("$pid-s3-2-c", 15 * 60, Allure.TEMPO)),
+                        ),
+                        s(
+                            3, 3, "Sortie longue 45 min",
+                            "45 min Footing continu",
+                            "Objectif 45 minutes atteint pour la première fois !",
+                            listOf(etape("$pid-s3-3-ech", 5 * 60, Allure.MARCHE)),
+                            listOf(etape("$pid-s3-3-c", 45 * 60, Allure.FOOTING)),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 4,
+                    titre = "Consolider & savourer",
+                    conseil = "Semaine d'assimilation avant le défi final de 50 minutes.",
+                    seances = listOf(
+                        s(
+                            4, 1, "Rappel 8 × 30/30",
+                            "8 × (30 s Vite / 30 s Footing)",
+                            "Séance courte et tonique pour garder de la fraîcheur.",
+                            listOf(etape("$pid-s4-1-ech", 10 * 60, Allure.FOOTING)),
+                            listOf(bloc("$pid-s4-1-b", 8, etape("$pid-s4-1-a", 30, Allure.VITE), etape("$pid-s4-1-r", 30, Allure.FOOTING))),
+                        ),
+                        s(
+                            4, 2, "Footing relâché 30 min",
+                            "30 min Footing très cool",
+                            "Jambes légères pour préparer la grande sortie.",
+                            listOf(etape("$pid-s4-2-ech", 5 * 60, Allure.MARCHE)),
+                            listOf(etape("$pid-s4-2-c", 30 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            4, 3, "Défi 50 min (finish Tempo)",
+                            "40 min Footing + 10 min Tempo",
+                            "Départ calme puis finish soutenu : tu valides le cap des 10 km !",
+                            listOf(etape("$pid-s4-3-ech", 5 * 60, Allure.MARCHE)),
+                            listOf(etape("$pid-s4-3-1", 40 * 60, Allure.FOOTING), etape("$pid-s4-3-2", 10 * 60, Allure.TEMPO)),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    private fun planVitesse5Km(): PlanEntrainement {
+        val pid = "cat-plan-vitesse-5k"
+        fun s(sem: Int, num: Int, titre: String, resume: String, conseil: String, corps: List<Element>): SeancePlan {
+            val sid = "$pid-s$sem-$num"
+            return SeancePlan(
+                numero = num,
+                titre = titre,
+                resume = resume,
+                conseil = conseil,
+                seance = Seance(
+                    id = sid,
+                    nom = "Vitesse 5 km · S$sem·$num",
+                    echauffement = listOf(etape("$sid-ech", 10 * 60, Allure.FOOTING)),
+                    corps = corps,
+                    retourAuCalme = listOf(etape("$sid-ret", 5 * 60, Allure.FOOTING)),
+                ),
+            )
+        }
+
+        return PlanEntrainement(
+            id = pid,
+            nom = "Gagner en vitesse (5 km)",
+            niveau = Niveau.INTERMEDIAIRE,
+            objectif = "Améliorer son chrono et son aisance à haute allure",
+            description = "Un cycle dynamique de 4 semaines mêlant VMA, allure spécifique Tempo/Vite et récupération active.",
+            frequence = "4 semaines · 3 séances / sem.",
+            semaines = listOf(
+                SemainePlan(
+                    numero = 1,
+                    titre = "Relances courtes",
+                    conseil = "Travaille la fréquence de pas plutôt que d'allonger démesurément la foulée.",
+                    seances = listOf(
+                        s(
+                            1, 1, "Douze fois 30/30",
+                            "12 × (30 s Vite / 30 s Footing)",
+                            "Reste relâché dans les bras et le visage.",
+                            listOf(bloc("$pid-s1-1-b", 12, etape("$pid-s1-1-a", 30, Allure.VITE), etape("$pid-s1-1-r", 30, Allure.FOOTING))),
+                        ),
+                        s(
+                            1, 2, "Endurance 30 min",
+                            "30 min Footing souple",
+                            "Indispensable entre deux séances rapides.",
+                            listOf(etape("$pid-s1-2-c", 30 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            1, 3, "Quatre fois 4 min Tempo",
+                            "4 × (4 min Tempo / 2 min Footing)",
+                            "Allure soutenue et très régulière.",
+                            listOf(bloc("$pid-s1-3-b", 4, etape("$pid-s1-3-a", 240, Allure.TEMPO), etape("$pid-s1-3-r", 120, Allure.FOOTING))),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 2,
+                    titre = "Allure spécifique",
+                    conseil = "Reste maître de ta respiration pendant les blocs de 1 min 30.",
+                    seances = listOf(
+                        s(
+                            2, 1, "Huit fois 1 min 30 Vite",
+                            "8 × (1 min 30 Vite / 1 min Footing)",
+                            "Ne pars pas en sprint sur les 2 premières répétitions.",
+                            listOf(bloc("$pid-s2-1-b", 8, etape("$pid-s2-1-a", 90, Allure.VITE), etape("$pid-s2-1-r", 60, Allure.FOOTING))),
+                        ),
+                        s(
+                            2, 2, "Endurance 35 min",
+                            "35 min Footing cool",
+                            "Récupération active tout en souplesse.",
+                            listOf(etape("$pid-s2-2-c", 35 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            2, 3, "Pyramide rapide",
+                            "1 min · 2 min · 3 min · 2 min · 1 min",
+                            "Accélère proprement sur la redescente.",
+                            listOf(
+                                etape("$pid-s2-3-1", 60, Allure.VITE),
+                                etape("$pid-s2-3-2", 60, Allure.FOOTING),
+                                etape("$pid-s2-3-3", 120, Allure.VITE),
+                                etape("$pid-s2-3-4", 90, Allure.FOOTING),
+                                etape("$pid-s2-3-5", 180, Allure.TEMPO),
+                                etape("$pid-s2-3-6", 90, Allure.FOOTING),
+                                etape("$pid-s2-3-7", 120, Allure.VITE),
+                                etape("$pid-s2-3-8", 60, Allure.FOOTING),
+                                etape("$pid-s2-3-9", 60, Allure.VITE),
+                            ),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 3,
+                    titre = "Pic d'intensité",
+                    conseil = "Reste attentif aux signaux de fatigue et privilégie la qualité.",
+                    seances = listOf(
+                        s(
+                            3, 1, "Six fois 2 min Vite",
+                            "6 × (2 min Vite / 1 min 15 Footing)",
+                            "Gros travail de résistance à haute vitesse.",
+                            listOf(bloc("$pid-s3-1-b", 6, etape("$pid-s3-1-a", 120, Allure.VITE), etape("$pid-s3-1-r", 75, Allure.FOOTING))),
+                        ),
+                        s(
+                            3, 2, "Endurance 35 min",
+                            "35 min Footing calme",
+                            "Bien récupérer pour la séance seuil.",
+                            listOf(etape("$pid-s3-2-c", 35 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            3, 3, "Trois fois 6 min Tempo",
+                            "3 × (6 min Tempo / 2 min Footing)",
+                            "Tenu et régulier sur les 18 minutes de Tempo.",
+                            listOf(bloc("$pid-s3-3-b", 3, etape("$pid-s3-3-a", 360, Allure.TEMPO), etape("$pid-s3-3-r", 120, Allure.FOOTING))),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 4,
+                    titre = "Affûtage & test",
+                    conseil = "Volume réduit pour arriver frais sur le chrono final.",
+                    seances = listOf(
+                        s(
+                            4, 1, "Six relances 30 s",
+                            "6 × (30 s Vite / 1 min Footing)",
+                            "Juste de quoi garder de la tonicité sans fatigue.",
+                            listOf(bloc("$pid-s4-1-b", 6, etape("$pid-s4-1-a", 30, Allure.VITE), etape("$pid-s4-1-r", 60, Allure.FOOTING))),
+                        ),
+                        s(
+                            4, 2, "Footing léger 20 min",
+                            "20 min Footing très cool",
+                            "Détente musculaire complète.",
+                            listOf(etape("$pid-s4-2-c", 20 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            4, 3, "Test 20 min soutenu",
+                            "15 min Tempo + 5 min Vite",
+                            "Départ maîtrisé, puis lâche tout sur les 5 dernières minutes !",
+                            listOf(etape("$pid-s4-3-1", 15 * 60, Allure.TEMPO), etape("$pid-s4-3-2", 5 * 60, Allure.VITE)),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    private fun planConfirmeVma(): PlanEntrainement {
+        val pid = "cat-plan-confirme-vma"
+        fun s(sem: Int, num: Int, titre: String, resume: String, conseil: String, corps: List<Element>): SeancePlan {
+            val sid = "$pid-s$sem-$num"
+            return SeancePlan(
+                numero = num,
+                titre = titre,
+                resume = resume,
+                conseil = conseil,
+                seance = Seance(
+                    id = sid,
+                    nom = "Confirmé VMA · S$sem·$num",
+                    echauffement = listOf(etape("$sid-ech", 12 * 60, Allure.FOOTING)),
+                    corps = corps,
+                    retourAuCalme = listOf(etape("$sid-ret", 6 * 60, Allure.FOOTING)),
+                ),
+            )
+        }
+
+        return PlanEntrainement(
+            id = pid,
+            nom = "Endurance & VMA avancée",
+            niveau = Niveau.CONFIRME,
+            objectif = "Soutenir 4 sorties/semaine entre VMA, seuil et sorties longues",
+            description = "Pour les coureurs déjà réguliers à 45 min+ qui cherchent un vrai cycle structuré de performance.",
+            frequence = "4 semaines · 4 séances / sem.",
+            semaines = listOf(
+                SemainePlan(
+                    numero = 1,
+                    titre = "Fondations rapides",
+                    conseil = "Respecte bien les deux séances en endurance fondamentale pour encaisser le volume.",
+                    seances = listOf(
+                        s(
+                            1, 1, "VMA 2 × (8 × 30/30)",
+                            "2 séries de 8 × (30 s Vite / 30 s Footing)",
+                            "3 min de footing léger entre les deux séries.",
+                            listOf(
+                                bloc("$pid-s1-1-b1", 8, etape("$pid-s1-1-a1", 30, Allure.VITE), etape("$pid-s1-1-r1", 30, Allure.FOOTING)),
+                                etape("$pid-s1-1-rec", 180, Allure.FOOTING),
+                                bloc("$pid-s1-1-b2", 8, etape("$pid-s1-1-a2", 30, Allure.VITE), etape("$pid-s1-1-r2", 30, Allure.FOOTING)),
+                            ),
+                        ),
+                        s(
+                            1, 2, "Endurance 35 min",
+                            "35 min Footing régulier",
+                            "Récupération active sans forcer.",
+                            listOf(etape("$pid-s1-2-c", 35 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            1, 3, "Seuil 3 × 7 min Tempo",
+                            "3 × (7 min Tempo / 2 min Footing)",
+                            "Reste calé à ton allure seuil sans dériver.",
+                            listOf(bloc("$pid-s1-3-b", 3, etape("$pid-s1-3-a", 420, Allure.TEMPO), etape("$pid-s1-3-r", 120, Allure.FOOTING))),
+                        ),
+                        s(
+                            1, 4, "Sortie longue 50 min",
+                            "50 min Footing continu",
+                            "Foncier pur en aisance respiratoire.",
+                            listOf(etape("$pid-s1-4-c", 50 * 60, Allure.FOOTING)),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 2,
+                    titre = "VMA moyenne & seuil",
+                    conseil = "Contrôle bien les premières répétitions de 1 min 30.",
+                    seances = listOf(
+                        s(
+                            2, 1, "Dix fois 1 min 30 Vite",
+                            "10 × (1 min 30 Vite / 1 min Footing)",
+                            "15 minutes cumulées d'effort intense : belle régularité.",
+                            listOf(bloc("$pid-s2-1-b", 10, etape("$pid-s2-1-a", 90, Allure.VITE), etape("$pid-s2-1-r", 60, Allure.FOOTING))),
+                        ),
+                        s(
+                            2, 2, "Endurance 40 min",
+                            "40 min Footing souple",
+                            "Foulée relâchée.",
+                            listOf(etape("$pid-s2-2-c", 40 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            2, 3, "Seuil 2 × 12 min Tempo",
+                            "2 × (12 min Tempo / 3 min Footing)",
+                            "24 minutes au seuil : grosse séance 10 km.",
+                            listOf(bloc("$pid-s2-3-b", 2, etape("$pid-s2-3-a", 720, Allure.TEMPO), etape("$pid-s2-3-r", 180, Allure.FOOTING))),
+                        ),
+                        s(
+                            2, 4, "Sortie longue 55 min",
+                            "45 min Footing + 10 min Tempo",
+                            "Finition rythmée sur jambes fatiguées.",
+                            listOf(etape("$pid-s2-4-1", 45 * 60, Allure.FOOTING), etape("$pid-s2-4-2", 10 * 60, Allure.TEMPO)),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 3,
+                    titre = "Semaine pic",
+                    conseil = "Point culminant du cycle : privilégie le sommeil et l'hydratation.",
+                    seances = listOf(
+                        s(
+                            3, 1, "Huit fois 2 min Vite",
+                            "8 × (2 min Vite / 1 min 15 Footing)",
+                            "Allure engagée mais tenue jusqu'au 8e passage.",
+                            listOf(bloc("$pid-s3-1-b", 8, etape("$pid-s3-1-a", 120, Allure.VITE), etape("$pid-s3-1-r", 75, Allure.FOOTING))),
+                        ),
+                        s(
+                            3, 2, "Endurance 40 min",
+                            "40 min Footing cool",
+                            "Assimilation pure.",
+                            listOf(etape("$pid-s3-2-c", 40 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            3, 3, "Fartlek 5 × (3 min + 1 min)",
+                            "5 × (3 min Tempo / 1 min Vite / 2 min Footing)",
+                            "Relance franche sur chaque minute Vite.",
+                            listOf(bloc("$pid-s3-3-b", 5, etape("$pid-s3-3-a", 180, Allure.TEMPO), etape("$pid-s3-3-v", 60, Allure.VITE), etape("$pid-s3-3-r", 120, Allure.FOOTING))),
+                        ),
+                        s(
+                            3, 4, "Sortie longue 60 min",
+                            "60 min Footing continu",
+                            "Une heure pleine en endurance fondamentale.",
+                            listOf(etape("$pid-s3-4-c", 60 * 60, Allure.FOOTING)),
+                        ),
+                    ),
+                ),
+                SemainePlan(
+                    numero = 4,
+                    titre = "Assimilation & test",
+                    conseil = "Charge allégée pour récolter les gains du mois.",
+                    seances = listOf(
+                        s(
+                            4, 1, "Relances 8 × 20 s Sprint",
+                            "8 × (20 s Sprint / 1 min 40 Footing)",
+                            "Vitesse pure et fraîcheur neuromusculaire.",
+                            listOf(bloc("$pid-s4-1-b", 8, etape("$pid-s4-1-a", 20, Allure.SPRINT), etape("$pid-s4-1-r", 100, Allure.FOOTING))),
+                        ),
+                        s(
+                            4, 2, "Footing léger 30 min",
+                            "30 min Footing cool",
+                            "Zéro tension.",
+                            listOf(etape("$pid-s4-2-c", 30 * 60, Allure.FOOTING)),
+                        ),
+                        s(
+                            4, 3, "Rappel Tempo 2 × 5 min",
+                            "2 × (5 min Tempo / 2 min Footing)",
+                            "Mise en rythme sans fatigue.",
+                            listOf(bloc("$pid-s4-3-b", 2, etape("$pid-s4-3-a", 300, Allure.TEMPO), etape("$pid-s4-3-r", 120, Allure.FOOTING))),
+                        ),
+                        s(
+                            4, 4, "Défi 30 min au seuil",
+                            "25 min Tempo + 5 min Vite",
+                            "Donne la mesure de ta progression sur 30 minutes engagées !",
+                            listOf(etape("$pid-s4-4-1", 25 * 60, Allure.TEMPO), etape("$pid-s4-4-2", 5 * 60, Allure.VITE)),
                         ),
                     ),
                 ),

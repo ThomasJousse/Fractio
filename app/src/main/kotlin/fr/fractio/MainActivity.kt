@@ -142,6 +142,7 @@ private fun AppFractio() {
         }
     }
     val demarrer: (Seance) -> Unit = { s ->
+        if (s.id.startsWith("adapt-")) depot.enregistrerTemporaire(s)
         departBoucleSeance = s.id
     }
 

@@ -205,8 +205,17 @@ class CapturesTest {
 
     @Test
     fun programmesSombre() {
-        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-1", faiteParJournal = false)
-        appli.reglages.basculerSeanceProgramme("cat-plan-premiers-pas-s1-2", faiteParJournal = false)
+        runBlocking {
+            val maintenant = System.currentTimeMillis()
+            val jour = 86_400_000L
+            // 5 sorties récentes en 10 jours avec progression de vitesse → Intermédiaire + En plein élan
+            appli.depot.ajouterSortie(Sortie(debutEpochMs = maintenant - 2 * jour, nomSeance = "Endurance 35 min", terminee = true, dureeSecondes = 35 * 60, distanceMetres = 5500))
+            appli.depot.ajouterSortie(Sortie(debutEpochMs = maintenant - 4 * jour, nomSeance = "Endurance 35 min", terminee = true, dureeSecondes = 35 * 60, distanceMetres = 5300))
+            appli.depot.ajouterSortie(Sortie(debutEpochMs = maintenant - 6 * jour, nomSeance = "Endurance 32 min", terminee = true, dureeSecondes = 32 * 60, distanceMetres = 4500))
+            appli.depot.ajouterSortie(Sortie(debutEpochMs = maintenant - 8 * jour, nomSeance = "Endurance 30 min", terminee = true, dureeSecondes = 30 * 60, distanceMetres = 4200))
+            appli.depot.ajouterSortie(Sortie(debutEpochMs = maintenant - 10 * jour, nomSeance = "Endurance 30 min", terminee = true, dureeSecondes = 30 * 60, distanceMetres = 4150))
+        }
+        appli.reglages.changerVitesse(Allure.FOOTING, 9.4)
         capturer("14-programmes-sombre", sombre = true) {
             EcranProgrammes(onOuvrirPlan = {}, onDemarrer = {}, onPersonnaliser = {})
         }
