@@ -26,6 +26,7 @@ data class MesureGps(
     val point: PointGps,
     val precisionMetres: Float,
     val instantElapsedMs: Long,
+    val altitudeMetres: Double? = null,
 )
 
 /**
@@ -100,6 +101,7 @@ object CapteurGps {
                     point = PointGps(loc.latitude, loc.longitude),
                     precisionMetres = loc.accuracy,
                     instantElapsedMs = loc.elapsedRealtimeNanos / 1_000_000L,
+                    altitudeMetres = if (loc.hasAltitude()) loc.altitude else null,
                 ),
             )
         }

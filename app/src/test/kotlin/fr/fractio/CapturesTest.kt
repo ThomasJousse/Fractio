@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -16,10 +17,13 @@ import fr.fractio.core.Etape
 import fr.fractio.core.EtatGuidage
 import fr.fractio.core.InstructionGps
 import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.PassageKm
 import fr.fractio.core.PointGps
 import fr.fractio.core.Programme
 import fr.fractio.core.Seance
 import fr.fractio.core.Sortie
+import fr.fractio.core.StatAllure
+import fr.fractio.core.StatsSortie
 import fr.fractio.core.miseAPlat
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.ui.EcranDetailPlan
@@ -90,13 +94,45 @@ class CapturesTest {
         appli.depot.enregistrer(tempo)
         val jour = 86_400_000L
         val base = 1_765_000_000_000L
+        val traceBoucle = listOf(
+            PointGps(48.8566, 2.3522),
+            PointGps(48.8588, 2.3545),
+            PointGps(48.8612, 2.3568),
+            PointGps(48.8620, 2.3515),
+            PointGps(48.8602, 2.3472),
+            PointGps(48.8576, 2.3484),
+            PointGps(48.8567, 2.3520),
+        )
         appli.depot.ajouterSortie(
             Sortie(
-                debutEpochMs = base,
+                debutEpochMs = base + 5 * jour,
                 nomSeance = fractionne.nom,
                 terminee = true,
                 dureeSecondes = 1860,
-                distanceMetres = 3850,
+                distanceMetres = 4850,
+                stats = StatsSortie(
+                    dureePrevueSecondes = 1860,
+                    etapesTerminees = 15,
+                    etapesTotales = 15,
+                    parAllure = listOf(
+                        StatAllure(Allure.MARCHE, 660, 920, 5.0),
+                        StatAllure(Allure.FOOTING, 600, 1520, 9.1),
+                        StatAllure(Allure.TEMPO, 240, 740, 11.1),
+                        StatAllure(Allure.VITE, 360, 1260, 12.6),
+                    ),
+                    vitesseMaxKmh = 13.4,
+                    denivelePositifMetres = 46,
+                    deniveleNegatifMetres = 44,
+                    kilometres = listOf(
+                        PassageKm(1, 382, 9.4, 14),
+                        PassageKm(2, 345, 10.4, 18),
+                        PassageKm(3, 318, 11.3, -12),
+                        PassageKm(4, 336, 10.7, -16),
+                    ),
+                    caloriesEstimees = 338,
+                    trace = traceBoucle,
+                    avecGuidageGps = true,
+                ),
             ),
         )
         appli.depot.ajouterSortie(
@@ -106,9 +142,20 @@ class CapturesTest {
                 terminee = false,
                 etapeAtteinte = "Corps · étape 5 sur 8 · Sprint 3 / 3",
                 dureeSecondes = 1112,
+                stats = StatsSortie(
+                    dureePrevueSecondes = 1440,
+                    etapesTerminees = 5,
+                    etapesTotales = 8,
+                    parAllure = listOf(
+                        StatAllure(Allure.FOOTING, 750),
+                        StatAllure(Allure.SPRINT, 90),
+                        StatAllure(Allure.MARCHE, 272),
+                    ),
+                    caloriesEstimees = 195,
+                ),
             ),
         )
-        appli.depot.ajouterSortie(Sortie(debutEpochMs = base + 4 * jour, nomSeance = tempo.nom, terminee = true, dureeSecondes = 2700))
+        appli.depot.ajouterSortie(Sortie(debutEpochMs = base, nomSeance = tempo.nom, terminee = true, dureeSecondes = 2700))
     }
 
     @Test
@@ -129,7 +176,37 @@ class CapturesTest {
     @Test
     fun journal() {
         remplir()
-        capturer("4-journal") { EcranJournal() }
+        compose.setContent { ThemeFractio { EcranJournal() } }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(fractionne.nom, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(fractionne.nom, useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        Thread.sleep(300)
+        compose.waitForIdle()
+        val vue = compose.activity.window.decorView
+        val image = Bitmap.createBitmap(vue.width, vue.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { vue.draw(Canvas(image)) }
+        val dossier = File("build/captures").apply { mkdirs() }
+        File(dossier, "4-journal.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun journalSombre() {
+        remplir()
+        compose.setContent { ThemeFractio(sombre = true) { EcranJournal() } }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(fractionne.nom, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(fractionne.nom, useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+        Thread.sleep(300)
+        compose.waitForIdle()
+        val vue = compose.activity.window.decorView
+        val image = Bitmap.createBitmap(vue.width, vue.height, Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { vue.draw(Canvas(image)) }
+        val dossier = File("build/captures").apply { mkdirs() }
+        File(dossier, "17-journal-sombre.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @Test

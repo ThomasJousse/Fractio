@@ -17,6 +17,8 @@ data class Sortie(
     val dureeSecondes: Int,
     /** Distance réelle mesurée au GPS (en mètres), ou null si courue sans GPS. */
     val distanceMetres: Int? = null,
+    /** Statistiques détaillées de la sortie (null pour les sorties enregistrées avant cette version). */
+    val stats: StatsSortie? = null,
 )
 
 /** Contenu du fichier `fractio-sauvegarde-AAAA-MM-JJ.json`. */

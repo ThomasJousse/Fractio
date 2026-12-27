@@ -11,6 +11,7 @@ import fr.fractio.core.ResultatImport
 import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
 import fr.fractio.core.Sortie
+import fr.fractio.core.StatsSortie
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,7 +28,7 @@ class Depot(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val base = Room.databaseBuilder(context, BaseFractio::class.java, "fractio.db")
-        .addMigrations(MIGRATION_1_2)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
         .build()
     private val seanceDao = base.seances()
     private val sortieDao = base.sorties()
@@ -128,16 +129,44 @@ class Depot(
         ordre = ordre,
     )
 
-    private fun SortieEntite.versSortie() =
-        Sortie(id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres)
+    private fun SortieEntite.versSortie() = Sortie(
+        id = id,
+        debutEpochMs = debutEpochMs,
+        nomSeance = nomSeance,
+        terminee = terminee,
+        etapeAtteinte = etapeAtteinte,
+        dureeSecondes = dureeSecondes,
+        distanceMetres = distanceMetres,
+        stats = statsJson?.let {
+            try {
+                Sauvegarde.jsonCompact.decodeFromString(StatsSortie.serializer(), it)
+            } catch (_: Exception) {
+                null
+            }
+        },
+    )
 
-    private fun Sortie.versEntite() =
-        SortieEntite(id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres)
+    private fun Sortie.versEntite() = SortieEntite(
+        id = id,
+        debutEpochMs = debutEpochMs,
+        nomSeance = nomSeance,
+        terminee = terminee,
+        etapeAtteinte = etapeAtteinte,
+        dureeSecondes = dureeSecondes,
+        distanceMetres = distanceMetres,
+        statsJson = stats?.let { Sauvegarde.jsonCompact.encodeToString(StatsSortie.serializer(), it) },
+    )
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sorties ADD COLUMN distanceMetres INTEGER")
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sorties ADD COLUMN statsJson TEXT")
             }
         }
     }

@@ -1,0 +1,117 @@
+package fr.fractio.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class StatsSortieTest {
+
+    private val seance = Seance(
+        nom = "Fractionné 4 × 1 min",
+        echauffement = listOf(Etape(dureeSecondes = 300, allure = Allure.FOOTING)),
+        corps = listOf(
+            Bloc(
+                repetitions = 4,
+                etapes = listOf(
+                    Etape(dureeSecondes = 60, allure = Allure.VITE),
+                    Etape(dureeSecondes = 60, allure = Allure.MARCHE),
+                ),
+            ),
+        ),
+        retourAuCalme = listOf(Etape(dureeSecondes = 180, allure = Allure.MARCHE)),
+    )
+
+    @Test
+    fun `stats completes sans gps calculent etapes allures et calories`() {
+        val programme = Programme(seance.miseAPlat())
+        val acc = AccumulateurStatsSortie(programme, avecGuidageGps = false)
+        val stats = acc.construire(dureeCourueSecondes = programme.dureeSeanceSecondes, terminee = true)
+
+        assertEquals(programme.dureeSeanceSecondes, stats.dureePrevueSecondes)
+        assertEquals(programme.etapes.size, stats.etapesTerminees)
+        assertEquals(programme.etapes.size, stats.etapesTotales)
+        assertEquals(false, stats.avecGuidageGps)
+        assertTrue(stats.trace.isEmpty())
+        assertTrue(stats.kilometres.isEmpty())
+        assertNull(stats.denivelePositifMetres)
+        assertNotNull(stats.caloriesEstimees)
+
+        val parAllure = stats.parAllure.associateBy { it.allure }
+        assertEquals(300, parAllure.getValue(Allure.FOOTING).dureeSecondes)
+        assertEquals(240, parAllure.getValue(Allure.VITE).dureeSecondes)
+        assertEquals(420, parAllure.getValue(Allure.MARCHE).dureeSecondes)
+    }
+
+    @Test
+    fun `stats avec gps calculent splits denivele pointe vitesse par allure et trace`() {
+        val programme = Programme(seance.miseAPlat())
+        val acc = AccumulateurStatsSortie(programme, avecGuidageGps = true)
+
+        // Simule ~2,4 km à ~10,8 km/h (3 m/s) sur 800 s, avec montée puis descente
+        var pos = PointGps(48.8566, 2.3522)
+        var tMs = 10_000L
+        for (sec in 0..800 step 2) {
+            val vitesseMs = if (sec in 300..540) 3.5 else 2.8 // plus rapide au milieu
+            if (sec > 0) pos = GeometrieGps.deplacer(pos, vitesseMs * 2.0, 45.0)
+            val alt = if (sec <= 400) 50.0 + sec * 0.08 else 82.0 - (sec - 400) * 0.06
+            val allure = when {
+                sec < 300 -> Allure.FOOTING
+                sec < 540 -> Allure.VITE
+                else -> Allure.MARCHE
+            }
+            acc.enregistrerPoint(
+                point = pos,
+                precisionMetres = 6f,
+                altitudeMetres = alt,
+                instantElapsedMs = tMs,
+                ecouleSeanceSecondes = sec.toDouble(),
+                allureCourante = allure,
+            )
+            tMs += 2_000L
+        }
+        acc.enregistrerRecalcul()
+
+        val stats = acc.construire(dureeCourueSecondes = 800, terminee = false, distanceFinaleMetres = acc.distanceParcourueMetres)
+        assertTrue(acc.distanceParcourueMetres in 2200..2600)
+        assertEquals(2, stats.kilometres.size)
+        assertEquals(1, stats.kilometres[0].numero)
+        assertEquals(2, stats.kilometres[1].numero)
+        assertTrue((stats.vitesseMaxKmh ?: 0.0) in 12.0..13.5, "vitesseMax=${stats.vitesseMaxKmh}")
+        assertTrue((stats.denivelePositifMetres ?: 0) >= 20, "D+=${stats.denivelePositifMetres}")
+        assertTrue((stats.deniveleNegatifMetres ?: 0) >= 15, "D-=${stats.deniveleNegatifMetres}")
+        assertTrue(stats.trace.size in 2..90)
+        assertEquals(1, stats.recalculsGps)
+
+        val footing = stats.parAllure.first { it.allure == Allure.FOOTING }
+        assertNotNull(footing.distanceMetres)
+        assertNotNull(footing.vitesseKmh)
+        assertTrue(footing.vitesseKmh!! in 9.0..11.0)
+    }
+
+    @Test
+    fun `formatage allure vitesse et aller-retour json sauvegarde`() {
+        assertEquals("6:00 /km", FormateurStats.formaterAllure(10.0))
+        assertEquals("5:00 /km", FormateurStats.formaterAllure(12.0))
+        assertEquals("10,5 km/h", FormateurStats.formaterVitesse(10.5))
+
+        val stats = StatsSortie(
+            dureePrevueSecondes = 1800,
+            etapesTerminees = 10,
+            etapesTotales = 10,
+            parAllure = listOf(StatAllure(Allure.FOOTING, 1800, 3000, 10.0)),
+            vitesseMaxKmh = 12.4,
+            denivelePositifMetres = 32,
+            deniveleNegatifMetres = 30,
+            kilometres = listOf(PassageKm(1, 360, 10.0, 12)),
+            caloriesEstimees = 210,
+            trace = listOf(PointGps(48.85, 2.35), PointGps(48.86, 2.36)),
+            avecGuidageGps = true,
+        )
+        val sortie = Sortie(debutEpochMs = 1_765_000_000_000, nomSeance = "Test", terminee = true, dureeSecondes = 1800, distanceMetres = 3000, stats = stats)
+        val fichier = FichierSauvegarde(exporteLeEpochMs = 1L, seances = emptyList(), journal = listOf(sortie))
+        val relu = Sauvegarde.lire(Sauvegarde.ecrire(fichier))
+        assertEquals(stats, relu.journal.single().stats)
+    }
+}

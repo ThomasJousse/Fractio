@@ -20,6 +20,7 @@ import fr.fractio.MainActivity
 import fr.fractio.R
 import fr.fractio.appli
 import fr.fractio.core.AccumulateurCalibration
+import fr.fractio.core.AccumulateurStatsSortie
 import fr.fractio.core.Annonces
 import fr.fractio.core.AnnoncesGps
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
@@ -74,6 +75,7 @@ class SortieService : Service() {
         val guidage: GuidageGps?,
         val domicile: PointGps?,
         val calibration: AccumulateurCalibration,
+        val stats: AccumulateurStatsSortie,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -238,6 +240,7 @@ class SortieService : Service() {
                 guidage = null,
                 domicile = reprise.parcours?.depart,
                 calibration = AccumulateurCalibration(),
+                stats = AccumulateurStatsSortie(programme, avecGuidageGps = reprise.parcours != null),
             )
             terminer(terminee = true)
             return true
@@ -279,6 +282,7 @@ class SortieService : Service() {
             guidage = guidage,
             domicile = reprise.parcours?.depart,
             calibration = AccumulateurCalibration(),
+            stats = AccumulateurStatsSortie(programme, avecGuidageGps = guidage != null),
         )
         active = a
         boucle = scope.launch { derouler(a, depuisDebut) }
@@ -295,14 +299,26 @@ class SortieService : Service() {
             if (active !== a) return@collect
             val t = ecoule(a)
             val etat = a.programme.etatA(t)
-            val ecouleSeanceS = ((t - COMPTE_A_REBOURS_SECONDES * 1000L) / 1000L).toInt().coerceAtLeast(0)
+            val ecouleSeanceMs = (t - COMPTE_A_REBOURS_SECONDES * 1000L).coerceAtLeast(0L)
+            val ecouleSeanceS = (ecouleSeanceMs / 1000L).toInt()
+            val allureCourante = (etat as? Programme.Etat.EnCours)?.etape?.allure
+
+            // Alimente les stats détaillées (vitesse max, dénivelé, passages au km, tracé, allures)
+            a.stats.enregistrerPoint(
+                point = mesure.point,
+                precisionMetres = mesure.precisionMetres,
+                altitudeMetres = mesure.altitudeMetres,
+                instantElapsedMs = mesure.instantElapsedMs,
+                ecouleSeanceSecondes = ecouleSeanceMs / 1000.0,
+                allureCourante = allureCourante,
+            )
 
             // Alimente la calibration par allure sur les segments propres pendant la course
             val prec = derniereMesure
-            if (prec != null && etat is Programme.Etat.EnCours) {
+            if (prec != null && allureCourante != null) {
                 val dtS = (mesure.instantElapsedMs - prec.instantElapsedMs) / 1000.0
                 val d = GeometrieGps.distanceMetres(prec.point, mesure.point)
-                a.calibration.enregistrerSegment(etat.etape.allure, d, dtS, mesure.precisionMetres)
+                a.calibration.enregistrerSegment(allureCourante, d, dtS, mesure.precisionMetres)
             }
             derniereMesure = mesure
 
@@ -353,6 +369,7 @@ class SortieService : Service() {
                 )
                 if (active !== a) return@launch
                 guidage.remplacerParcours(nouveau, SystemClock.elapsedRealtime())
+                a.stats.enregistrerRecalcul()
                 sauverReprise(Reprise(a.seance, a.departElapsedMs, a.debutEpochMs, nouveau))
                 if (!detecteur.enAppel()) {
                     lecteur?.direSecondaire(
@@ -538,6 +555,7 @@ class SortieService : Service() {
         if (a.guidage != null) {
             appli.reglages.calibrerVitesses(a.calibration.vitessesObservees())
         }
+        val statsSortie = a.stats.construire(dureeSecondes, terminee, distanceMetres)
         val sortie = Sortie(
             debutEpochMs = a.debutEpochMs,
             nomSeance = a.seance.nom,
@@ -545,6 +563,7 @@ class SortieService : Service() {
             etapeAtteinte = etapeAtteinte,
             dureeSecondes = dureeSecondes,
             distanceMetres = distanceMetres,
+            stats = statsSortie,
         )
         appli.reglages.sortieEnCours = null
         if (terminee) appli.reglages.reinitialiserDecoche(a.seance.id)
