@@ -3,14 +3,20 @@ package fr.fractio
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
+import fr.fractio.core.Catalogue
 import fr.fractio.core.DirectionVirage
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import fr.fractio.core.Sortie
+import fr.fractio.gps.CACHE_TUILES_MAX_OCTETS
+import fr.fractio.gps.CACHE_TUILES_TRIM_OCTETS
 import fr.fractio.gps.ControleurCarte
 import fr.fractio.gps.RouteurBoucle
+import fr.fractio.gps.configurerOsmdroid
+import fr.fractio.ui.DepartBoucleViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -18,12 +24,17 @@ import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.osmdroid.config.Configuration
 import org.osmdroid.views.MapView
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import android.os.Looper
+import java.time.Duration
 
 /** Tests d'intégration Android pour le routeur (Valhalla/OSRM/ORS), les réglages GPS et la sauvegarde. */
 @RunWith(AndroidJUnit4::class)
@@ -208,5 +219,76 @@ class GpsAndroidTest {
             annuleeRecalcul = true
         }
         assertTrue(annuleeRecalcul)
+    }
+
+    @Test
+    fun `configuration osmdroid plafonne explicitement le cache disque`() {
+        configurerOsmdroid(appli)
+        val cfg = Configuration.getInstance()
+        assertEquals(CACHE_TUILES_MAX_OCTETS, cfg.tileFileSystemCacheMaxBytes)
+        assertEquals(CACHE_TUILES_TRIM_OCTETS, cfg.tileFileSystemCacheTrimBytes)
+        assertTrue(cfg.tileFileSystemCacheTrimBytes < cfg.tileFileSystemCacheMaxBytes)
+    }
+
+    @Test
+    fun `departBoucleViewModel charge la boucle et annule la requete precedente sur double appui`() {
+        val seanceId = Catalogue.circuits.first().seance.id
+        val premiereRequete = CompletableDeferred<ParcoursBoucle>()
+        val deuxiemeRequete = CompletableDeferred<ParcoursBoucle>()
+        var appels = 0
+        var premiereAnnulee = false
+
+        val boucle1 = ParcoursBoucle(paris, listOf(paris, GeometrieGps.deplacer(paris, 500.0, 0.0), paris), emptyList(), 1000)
+        val boucle2 = ParcoursBoucle(paris, listOf(paris, GeometrieGps.deplacer(paris, 700.0, 90.0), paris), emptyList(), 1400)
+
+        val vm = DepartBoucleViewModel(
+            appli = appli,
+            seanceId = seanceId,
+            permissionInitiale = true,
+            lirePositionGps = { paris },
+            genererBoucle = { _, _, _, _ ->
+                val numero = ++appels
+                if (numero == 1) {
+                    try {
+                        premiereRequete.await()
+                    } catch (e: CancellationException) {
+                        premiereAnnulee = true
+                        throw e
+                    }
+                } else {
+                    deuxiemeRequete.await()
+                }
+            },
+        )
+
+        repeat(20) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            if (appels >= 1) return@repeat
+        }
+        assertEquals(1, appels)
+        assertNotNull(vm.etat.value.chargement)
+
+        // Appui sur « Autre boucle » pendant que la 1re requête est en cours
+        vm.calculerBoucle(nouveauCap = true)
+        repeat(20) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            if (appels >= 2) return@repeat
+        }
+        assertTrue(premiereAnnulee)
+        assertEquals(2, appels)
+
+        premiereRequete.complete(boucle1)
+        deuxiemeRequete.complete(boucle2)
+        repeat(20) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            if (vm.etat.value.parcours != null) return@repeat
+        }
+
+        assertEquals(boucle2, vm.etat.value.parcours)
+        assertNull(vm.etat.value.chargement)
+        assertNull(vm.etat.value.erreur)
     }
 }

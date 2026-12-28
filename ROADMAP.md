@@ -16,10 +16,10 @@
 - [x] Inclure `domicile` et `calibrationAuto` dans l'export et l'import JSON de `Sauvegarde.kt`
 
 ## Lot 4 — Clarifier l'architecture UI et plafonner le cache carte
-- [ ] Remplacer les `var` de navigation dispersés dans `MainActivity.kt` par un état scellé (`sealed interface Destination`)
-- [ ] Extraire un `ViewModel` dédié pour `EcranDepartBoucle`
-- [ ] Découper `EcranProgrammes.kt` et `EcranJournal.kt` en sous-fichiers thématiques
-- [ ] Plafonner explicitement le cache disque osmdroid (`tileFileSystemCacheMaxBytes`) dans `CarteBoucle.kt`
+- [x] Remplacer les `var` de navigation dispersés dans `MainActivity.kt` par un état scellé (`sealed interface Destination`)
+- [x] Extraire un `ViewModel` dédié pour `EcranDepartBoucle`
+- [x] Découper `EcranProgrammes.kt` et `EcranJournal.kt` en sous-fichiers thématiques
+- [x] Plafonner explicitement le cache disque osmdroid (`tileFileSystemCacheMaxBytes`) dans `CarteBoucle.kt`
 
 ## Lot 5 — Renforcer la sécurité des clés locales et des mises à jour APK
 - [ ] Chiffrer le jeton GitHub et la clé OpenRouteService via Android Keystore dans `Reglages.kt`, avec migration automatique des clés déjà enregistrées

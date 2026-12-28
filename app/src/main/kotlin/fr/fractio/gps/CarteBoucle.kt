@@ -53,9 +53,12 @@ private val filtreCarteSombre = ColorMatrixColorFilter(
     ),
 )
 
+internal const val CACHE_TUILES_MAX_OCTETS = 50L * 1024L * 1024L
+internal const val CACHE_TUILES_TRIM_OCTETS = 40L * 1024L * 1024L
+
 private var osmdroidConfigure = false
 
-private fun configurerOsmdroid(context: Context) {
+internal fun configurerOsmdroid(context: Context) {
     if (osmdroidConfigure) return
     osmdroidConfigure = true
     val cfg = Configuration.getInstance()
@@ -63,6 +66,8 @@ private fun configurerOsmdroid(context: Context) {
     val base = File(context.cacheDir, "osmdroid").apply { mkdirs() }
     cfg.osmdroidBasePath = base
     cfg.osmdroidTileCache = File(base, "tiles").apply { mkdirs() }
+    cfg.tileFileSystemCacheMaxBytes = CACHE_TUILES_MAX_OCTETS
+    cfg.tileFileSystemCacheTrimBytes = CACHE_TUILES_TRIM_OCTETS
 }
 
 /**

@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -89,12 +90,53 @@ class MainActivity : ComponentActivity() {
 
 private var voixVerifiee = false
 
-private enum class Onglet(val titre: String) {
+internal enum class Onglet(val titre: String) {
     SEANCES("Séances"),
     PROGRAMMES("Programmes"),
     JOURNAL("Journal"),
     REGLAGES("Réglages"),
 }
+
+internal sealed interface Destination {
+    data class Onglets(val onglet: Onglet = Onglet.SEANCES) : Destination
+    data class Editeur(val seanceId: String, val ouverture: Int, val ongletOrigine: Onglet = Onglet.SEANCES) : Destination
+    data class DetailPlan(val planId: String) : Destination
+    data class DepartBoucle(val seanceId: String, val ouverture: Int, val retour: Destination) : Destination
+}
+
+internal fun encoderDestination(destination: Destination): List<String> = when (destination) {
+    is Destination.Onglets -> listOf("onglets", destination.onglet.name)
+    is Destination.Editeur -> listOf("editeur", destination.seanceId, destination.ouverture.toString(), destination.ongletOrigine.name)
+    is Destination.DetailPlan -> listOf("detail_plan", destination.planId)
+    is Destination.DepartBoucle -> listOf("depart_boucle", destination.seanceId, destination.ouverture.toString()) + encoderDestination(destination.retour)
+}
+
+internal fun decoderDestination(liste: List<String>): Destination = when (liste.firstOrNull()) {
+    "onglets" -> Destination.Onglets(
+        Onglet.entries.firstOrNull { it.name == liste.getOrNull(1) } ?: Onglet.SEANCES,
+    )
+    "editeur" -> {
+        val id = liste.getOrNull(1) ?: return Destination.Onglets()
+        val ouverture = liste.getOrNull(2)?.toIntOrNull() ?: 0
+        val origine = Onglet.entries.firstOrNull { it.name == liste.getOrNull(3) } ?: Onglet.SEANCES
+        Destination.Editeur(id, ouverture, origine)
+    }
+    "detail_plan" -> {
+        val id = liste.getOrNull(1) ?: return Destination.Onglets()
+        Destination.DetailPlan(id)
+    }
+    "depart_boucle" -> {
+        val id = liste.getOrNull(1) ?: return Destination.Onglets()
+        val ouverture = liste.getOrNull(2)?.toIntOrNull() ?: 0
+        Destination.DepartBoucle(id, ouverture, decoderDestination(liste.drop(3)))
+    }
+    else -> Destination.Onglets()
+}
+
+private val DestinationSaver = listSaver<Destination, String>(
+    save = { encoderDestination(it) },
+    restore = { decoderDestination(it) },
+)
 
 @Composable
 private fun AppFractio() {
@@ -103,21 +145,18 @@ private fun AppFractio() {
     val depot = context.appli.depot
     val scope = rememberCoroutineScope()
     val sortie by SortieEnDirect.vue.collectAsStateWithLifecycle()
-    var onglet by rememberSaveable { mutableStateOf(Onglet.SEANCES) }
-    var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
-    var planOuvert by rememberSaveable { mutableStateOf<String?>(null) }
-    var departBoucleSeance by rememberSaveable { mutableStateOf<String?>(null) }
+    var destination by rememberSaveable(stateSaver = DestinationSaver) { mutableStateOf<Destination>(Destination.Onglets()) }
     var ouvertures by rememberSaveable { mutableIntStateOf(0) }
     val ouvrirSeance: (String) -> Unit = { id ->
         ouvertures++
-        seanceOuverte = id
+        val origine = (destination as? Destination.Onglets)?.onglet ?: Onglet.SEANCES
+        destination = Destination.Editeur(id, ouvertures, origine)
     }
     val personnaliser: (Seance) -> Unit = { source ->
         scope.launch {
             val copie = depot.copierDepuisCatalogue(source)
-            planOuvert = null
-            onglet = Onglet.SEANCES
-            ouvrirSeance(copie.id)
+            ouvertures++
+            destination = Destination.Editeur(copie.id, ouvertures, Onglet.SEANCES)
         }
     }
 
@@ -128,13 +167,13 @@ private fun AppFractio() {
         reglages.parcoursADemarrer = null
         idADemarrer?.let { SortieService.demarrer(context, it, parcours) }
         idADemarrer = null
-        departBoucleSeance = null
+        (destination as? Destination.DepartBoucle)?.let { destination = it.retour }
     }
     val lancerSortie: (Seance, ParcoursBoucle?) -> Unit = { s, parcours ->
         val manquantes = autorisationsSortie(avecGps = parcours != null).filterNot { autorisee(context, it) }
         if (manquantes.isEmpty()) {
             reglages.parcoursADemarrer = null
-            departBoucleSeance = null
+            (destination as? Destination.DepartBoucle)?.let { destination = it.retour }
             SortieService.demarrer(context, s.id, parcours)
         } else if (idADemarrer == null) {
             idADemarrer = s.id
@@ -144,7 +183,9 @@ private fun AppFractio() {
     }
     val demarrer: (Seance) -> Unit = { s ->
         if (s.id.startsWith("adapt-")) depot.enregistrerTemporaire(s)
-        departBoucleSeance = s.id
+        ouvertures++
+        val retour = (destination as? Destination.DepartBoucle)?.retour ?: destination
+        destination = Destination.DepartBoucle(s.id, ouvertures, retour)
     }
 
     // Premier lancement : proposer l'exclusion de l'optimisation de batterie.
@@ -209,86 +250,80 @@ private fun AppFractio() {
         return
     }
 
-    departBoucleSeance?.let { id ->
-        EcranDepartBoucle(
-            seanceId = id,
-            onRetour = { departBoucleSeance = null },
+    when (val dest = destination) {
+        is Destination.DepartBoucle -> EcranDepartBoucle(
+            seanceId = dest.seanceId,
+            ouverture = dest.ouverture,
+            onRetour = { destination = dest.retour },
             onLancer = lancerSortie,
         )
-        return
-    }
-
-    seanceOuverte?.let { id ->
-        EcranEditeur(
-            seanceId = id,
-            ouverture = ouvertures,
-            onRetour = { seanceOuverte = null },
+        is Destination.Editeur -> EcranEditeur(
+            seanceId = dest.seanceId,
+            ouverture = dest.ouverture,
+            onRetour = { destination = Destination.Onglets(dest.ongletOrigine) },
             onDemarrer = demarrer,
         )
-        return
-    }
-
-    planOuvert?.let { id ->
-        EcranDetailPlan(
-            planId = id,
-            onRetour = { planOuvert = null },
+        is Destination.DetailPlan -> EcranDetailPlan(
+            planId = dest.planId,
+            onRetour = { destination = Destination.Onglets(Onglet.PROGRAMMES) },
             onDemarrer = demarrer,
             onPersonnaliser = personnaliser,
         )
-        return
-    }
+        is Destination.Onglets -> {
+            val onglet = dest.onglet
+            BackHandler(enabled = onglet != Onglet.SEANCES) { destination = Destination.Onglets(Onglet.SEANCES) }
 
-    BackHandler(enabled = onglet != Onglet.SEANCES) { onglet = Onglet.SEANCES }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
-                for (o in Onglet.entries) {
-                    NavigationBarItem(
-                        selected = onglet == o,
-                        onClick = { onglet = o },
-                        icon = {
-                            Icon(
-                                when (o) {
-                                    Onglet.SEANCES -> Icons.Default.PlayArrow
-                                    Onglet.PROGRAMMES -> Icons.Default.Star
-                                    Onglet.JOURNAL -> Icons.AutoMirrored.Filled.List
-                                    Onglet.REGLAGES -> Icons.Default.Settings
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 0.dp) {
+                        for (o in Onglet.entries) {
+                            NavigationBarItem(
+                                selected = onglet == o,
+                                onClick = { destination = Destination.Onglets(o) },
+                                icon = {
+                                    Icon(
+                                        when (o) {
+                                            Onglet.SEANCES -> Icons.Default.PlayArrow
+                                            Onglet.PROGRAMMES -> Icons.Default.Star
+                                            Onglet.JOURNAL -> Icons.AutoMirrored.Filled.List
+                                            Onglet.REGLAGES -> Icons.Default.Settings
+                                        },
+                                        contentDescription = null,
+                                    )
                                 },
-                                contentDescription = null,
+                                label = { Text(o.titre) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    indicatorColor = Washi.sakura,
+                                    selectedIconColor = Washi.sumi,
+                                    selectedTextColor = Washi.sumi,
+                                    unselectedIconColor = Washi.sumiDoux,
+                                    unselectedTextColor = Washi.sumiDoux,
+                                ),
                             )
-                        },
-                        label = { Text(o.titre) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = Washi.sakura,
-                            selectedIconColor = Washi.sumi,
-                            selectedTextColor = Washi.sumi,
-                            unselectedIconColor = Washi.sumiDoux,
-                            unselectedTextColor = Washi.sumiDoux,
-                        ),
+                        }
+                    }
+                },
+            ) { marges ->
+                val m = Modifier.padding(marges)
+                when (onglet) {
+                    Onglet.SEANCES -> EcranSeances(
+                        onOuvrir = ouvrirSeance,
+                        onDemarrer = demarrer,
+                        onVoirProgrammes = { destination = Destination.Onglets(Onglet.PROGRAMMES) },
+                        modifier = m,
                     )
+                    Onglet.PROGRAMMES -> EcranProgrammes(
+                        onOuvrirPlan = { destination = Destination.DetailPlan(it) },
+                        onDemarrer = demarrer,
+                        onPersonnaliser = personnaliser,
+                        modifier = m,
+                    )
+                    Onglet.JOURNAL -> EcranJournal(m)
+                    Onglet.REGLAGES -> EcranReglages(m)
                 }
             }
-        },
-    ) { marges ->
-        val m = Modifier.padding(marges)
-        when (onglet) {
-            Onglet.SEANCES -> EcranSeances(
-                onOuvrir = ouvrirSeance,
-                onDemarrer = demarrer,
-                onVoirProgrammes = { onglet = Onglet.PROGRAMMES },
-                modifier = m,
-            )
-            Onglet.PROGRAMMES -> EcranProgrammes(
-                onOuvrirPlan = { planOuvert = it },
-                onDemarrer = demarrer,
-                onPersonnaliser = personnaliser,
-                modifier = m,
-            )
-            Onglet.JOURNAL -> EcranJournal(m)
-            Onglet.REGLAGES -> EcranReglages(m)
         }
     }
 }

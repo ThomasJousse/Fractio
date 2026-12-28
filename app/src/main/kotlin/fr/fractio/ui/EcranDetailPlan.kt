@@ -1,0 +1,482 @@
+package fr.fractio.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fr.fractio.appli
+import fr.fractio.core.AnalyseurProgression
+import fr.fractio.core.Catalogue
+import fr.fractio.core.Duree
+import fr.fractio.core.PlanEntrainement
+import fr.fractio.core.ProfilProgression
+import fr.fractio.core.Seance
+import fr.fractio.core.SeancePlan
+import fr.fractio.core.SemainePlan
+import fr.fractio.core.SuiviJournal
+import fr.fractio.core.miseAPlat
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EcranDetailPlan(
+    planId: String,
+    onRetour: () -> Unit,
+    onDemarrer: (Seance) -> Unit,
+    onPersonnaliser: (Seance) -> Unit,
+) {
+    val plan = remember(planId) { Catalogue.planParId(planId) }
+    if (plan == null) {
+        LaunchedEffect(planId) { onRetour() }
+        return
+    }
+    val context = LocalContext.current
+    val depot = context.appli.depot
+    val reglages = context.appli.reglages
+    val journal by depot.journal.collectAsStateWithLifecycle(initialValue = emptyList())
+    val vitesses by reglages.profilVitesses.collectAsStateWithLifecycle()
+    val cochees by reglages.seancesCochees.collectAsStateWithLifecycle()
+    val decochees by reglages.seancesDecochees.collectAsStateWithLifecycle()
+    val suiviJournal = remember(journal) { SuiviJournal(journal) }
+    val profil = remember(journal, vitesses) {
+        AnalyseurProgression.analyser(journal, vitesses, System.currentTimeMillis())
+    }
+    var adapterActive by rememberSaveable { mutableStateOf(true) }
+    var seanceOuverte by rememberSaveable { mutableStateOf<String?>(null) }
+    var semainesBascules by rememberSaveable { mutableStateOf(emptyList<Int>()) }
+
+    val coeffActif = if (adapterActive) profil.coefficientCharge else 1.0
+    val faites = plan.toutesLesSeances.count { suiviJournal.estFaite(it.seance, cochees, decochees) }
+    val prochaine = plan.toutesLesSeances.firstOrNull { !suiviJournal.estFaite(it.seance, cochees, decochees) }
+    val prochaineEffective = remember(prochaine, coeffActif) {
+        prochaine?.let { AnalyseurProgression.adapterSeance(it.seance, coeffActif) }
+    }
+    val (pale, _, vif) = plan.niveau.couleurs()
+
+    BackHandler(onBack = onRetour)
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                title = { Text(plan.nom, maxLines = 1) },
+                navigationIcon = {
+                    IconButton(onClick = onRetour) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
+                    }
+                },
+            )
+        },
+    ) { marges ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(marges),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "resume-plan") {
+                ResumePlan(
+                    plan = plan,
+                    profil = profil,
+                    faites = faites,
+                    pale = pale,
+                    vif = vif,
+                    adapterActive = adapterActive,
+                    onBasculerAdaptation = { adapterActive = it },
+                    prochaine = prochaine,
+                    prochaineEffective = prochaineEffective,
+                    onDemarrer = onDemarrer,
+                )
+            }
+
+            for (semaine in plan.semaines) {
+                val faitesSemaine = semaine.seances.count { suiviJournal.estFaite(it.seance, cochees, decochees) }
+                val terminee = faitesSemaine == semaine.seances.size
+                // Une semaine 100 % terminée est repliée par défaut, mais dépliable d'un appui.
+                val depliee = if (semaine.numero in semainesBascules) terminee else !terminee
+                item(key = "semaine-${semaine.numero}") {
+                    EnTeteSemaine(
+                        semaine = semaine,
+                        faites = faitesSemaine,
+                        depliee = depliee,
+                        pale = pale,
+                        vif = vif,
+                        onBasculer = {
+                            semainesBascules = if (semaine.numero in semainesBascules) {
+                                semainesBascules - semaine.numero
+                            } else {
+                                semainesBascules + semaine.numero
+                            }
+                        },
+                    )
+                }
+                if (depliee) {
+                    items(semaine.seances, key = { it.seance.id }) { sp ->
+                        val faiteParJournal = suiviJournal.estFaiteParJournal(sp.seance)
+                        val faite = suiviJournal.estFaite(sp.seance, cochees, decochees)
+                        val ouverte = seanceOuverte == sp.seance.id
+                        val seanceEffective = remember(sp.seance.id, coeffActif, faite) {
+                            if (faite) sp.seance else AnalyseurProgression.adapterSeance(sp.seance, coeffActif)
+                        }
+                        val badge = if (!faite && seanceEffective.id != sp.seance.id) profil.etiquetteCharge else null
+                        CarteSeancePlan(
+                            seancePlan = sp,
+                            seanceEffective = seanceEffective,
+                            badgeAdaptation = badge,
+                            faite = faite,
+                            estProchaine = prochaine?.seance?.id == sp.seance.id,
+                            ouverte = ouverte,
+                            onBasculerDetail = { seanceOuverte = if (ouverte) null else sp.seance.id },
+                            onBasculerFaite = { reglages.basculerSeanceProgramme(sp.seance.id, faiteParJournal) },
+                            onDemarrer = { onDemarrer(seanceEffective) },
+                            onPersonnaliser = { onPersonnaliser(seanceEffective) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResumePlan(
+    plan: PlanEntrainement,
+    profil: ProfilProgression,
+    faites: Int,
+    pale: Color,
+    vif: Color,
+    adapterActive: Boolean,
+    onBasculerAdaptation: (Boolean) -> Unit,
+    prochaine: SeancePlan?,
+    prochaineEffective: Seance?,
+    onDemarrer: (Seance) -> Unit,
+) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = pale) {
+        Box {
+            Seigaiha(
+                Modifier.matchParentSize(),
+                fond = pale,
+                trait = Washi.traitSeigaiha,
+                rayon = 22.dp,
+            )
+            Column(
+                Modifier
+                    .background(
+                        Brush.horizontalGradient(
+                            0f to pale,
+                            0.65f to pale.copy(alpha = 0.88f),
+                            1f to pale.copy(alpha = 0.35f),
+                        ),
+                    )
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BadgeNiveau(plan.niveau)
+                    Text(plan.frequence, style = MaterialTheme.typography.labelLarge, color = Washi.sumiDoux)
+                }
+                Text(plan.objectif, style = MaterialTheme.typography.titleLarge)
+                Text(plan.description, style = MaterialTheme.typography.bodyMedium, color = Washi.sumiDoux)
+
+                val ratio = if (plan.nombreSeances > 0) faites.toFloat() / plan.nombreSeances else 0f
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        "$faites / ${plan.nombreSeances} séances terminées",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = vif,
+                    )
+                    Text("${(ratio * 100).toInt()} %", style = MaterialTheme.typography.labelLarge, color = vif)
+                }
+                LinearProgressIndicator(
+                    progress = { ratio },
+                    color = vif,
+                    trackColor = Washi.voile,
+                    strokeCap = StrokeCap.Round,
+                    drawStopIndicator = {},
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
+                )
+
+                if (profil.etiquetteCharge != null) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = Washi.voile) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Adaptation automatique (${profil.etiquetteCharge})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Washi.sumi,
+                                )
+                                Text(
+                                    "Ajuste les blocs et durées à ton volume récent.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Washi.sumiDoux,
+                                )
+                            }
+                            Switch(checked = adapterActive, onCheckedChange = onBasculerAdaptation)
+                        }
+                    }
+                }
+
+                if (prochaine != null && prochaineEffective != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = Washi.voile,
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "À faire ensuite",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = vif,
+                                )
+                                Text(prochaine.seance.nom, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${prochaine.resume} · ${Duree.courte(prochaineEffective.dureeTotaleSecondes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Washi.sumiDoux,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { onDemarrer(prochaineEffective) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Washi.sumi,
+                                    contentColor = Washi.papier,
+                                ),
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Démarrer")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EnTeteSemaine(
+    semaine: SemainePlan,
+    faites: Int,
+    depliee: Boolean,
+    pale: Color,
+    vif: Color,
+    onBasculer: () -> Unit,
+) {
+    Surface(
+        onClick = onBasculer,
+        shape = MaterialTheme.shapes.medium,
+        color = Color.Transparent,
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+    ) {
+        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(pale), contentAlignment = Alignment.Center) {
+                    Text("S${semaine.numero}", color = vif, fontWeight = FontWeight.Black, style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Semaine ${semaine.numero} · ${semaine.titre}",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(shape = RoundedCornerShape(50), color = if (faites == semaine.seances.size) Washi.matchaPale else Washi.papierFonce) {
+                    Text(
+                        "$faites / ${semaine.seances.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (faites == semaine.seances.size) Washi.matchaFonce else Washi.sumiDoux,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (depliee) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                    contentDescription = if (depliee) "Replier la semaine" else "Déplier la semaine",
+                    tint = Washi.sumiDoux,
+                )
+            }
+            if (depliee) {
+                Text(
+                    semaine.conseil,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Washi.sumiDoux,
+                    modifier = Modifier.padding(start = 46.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CarteSeancePlan(
+    seancePlan: SeancePlan,
+    seanceEffective: Seance,
+    badgeAdaptation: String?,
+    faite: Boolean,
+    estProchaine: Boolean,
+    ouverte: Boolean,
+    onBasculerDetail: () -> Unit,
+    onBasculerFaite: () -> Unit,
+    onDemarrer: () -> Unit,
+    onPersonnaliser: () -> Unit,
+) {
+    val seance = seanceEffective
+    val etapes = remember(seance) { seance.miseAPlat() }
+    val bordure = when {
+        estProchaine -> BorderStroke(2.dp, Washi.ume)
+        faite -> BorderStroke(1.dp, Washi.matcha)
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
+    Surface(
+        onClick = onBasculerDetail,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = if (faite) Washi.matchaPale.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = bordure,
+    ) {
+        Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Pastille à cocher / décocher
+                Surface(
+                    onClick = onBasculerFaite,
+                    shape = CircleShape,
+                    color = if (faite) Washi.matchaFonce else Color.Transparent,
+                    border = if (faite) null else BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (faite) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = "Marquer comme non faite",
+                                tint = MaterialTheme.colorScheme.onTertiary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Séance ${seancePlan.numero} · ${seancePlan.titre}", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(seancePlan.resume, style = MaterialTheme.typography.bodyMedium, color = Washi.ume)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "${Duree.courte(seance.dureeTotaleSecondes)} · ${seance.nombreEtapesJouees} étapes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Washi.sumiDoux,
+                        )
+                        if (badgeAdaptation != null) {
+                            Surface(shape = RoundedCornerShape(50), color = Washi.sakuraPale) {
+                                Text(
+                                    badgeAdaptation,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Washi.ume,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(
+                    onClick = onDemarrer,
+                    modifier = Modifier.size(48.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = Washi.sumi,
+                        contentColor = Washi.papier,
+                    ),
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "Démarrer", modifier = Modifier.size(26.dp))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Frise(etapes, hauteur = 12.dp)
+            if (ouverte) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    seancePlan.conseil,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Washi.sumiDoux,
+                )
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = Washi.trait)
+                Spacer(Modifier.height(8.dp))
+                DetailSeance(seance)
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = onPersonnaliser, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Copier dans mes séances")
+                }
+            }
+        }
+    }
+}

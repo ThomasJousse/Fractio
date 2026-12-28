@@ -254,4 +254,22 @@ class OptimisationsTest {
         assertFalse("La décoche sur la séance d'origine doit être réinitialisée", originale.id in appli.reglages.seancesDecochees.value)
         SortieEnDirect.acquitter()
     }
+
+    @Test
+    fun `encodage et decodage des destinations de navigation`() {
+        val cas = listOf<Destination>(
+            Destination.Onglets(Onglet.SEANCES),
+            Destination.Onglets(Onglet.JOURNAL),
+            Destination.Editeur("s-42", ouverture = 3, ongletOrigine = Onglet.PROGRAMMES),
+            Destination.DetailPlan("cat-plan-objectif-30"),
+            Destination.DepartBoucle("adapt-s1-115", ouverture = 4, retour = Destination.DetailPlan("cat-plan-objectif-30")),
+            Destination.DepartBoucle("s-99", ouverture = 5, retour = Destination.Editeur("s-99", 2, Onglet.SEANCES)),
+        )
+        for (dest in cas) {
+            assertEquals(dest, decoderDestination(encoderDestination(dest)))
+        }
+        // Entrée corrompue ou vide : repli propre sur l'onglet Séances
+        assertEquals(Destination.Onglets(Onglet.SEANCES), decoderDestination(emptyList()))
+        assertEquals(Destination.Onglets(Onglet.SEANCES), decoderDestination(listOf("inconnue")))
+    }
 }
