@@ -40,8 +40,8 @@
 - [x] Exploiter le RPE dans `AnalyseurProgression` pour éviter d'augmenter la charge après une séance difficile
 
 ## Lot 10 — Tendances et filtres rapides dans le journal
-- [ ] Ajouter des graphiques de tendance dans le Journal : volume par plage de 10 jours (en minutes et km) et évolution des allures calibrées
-- [ ] Ajouter des filtres rapides dans le Journal : Toutes / Terminées / Avec GPS
+- [x] Ajouter des graphiques de tendance dans le Journal : volume par plage de 10 jours (en minutes et km) et évolution des allures calibrées
+- [x] Ajouter des filtres rapides dans le Journal : Toutes / Terminées / Avec GPS
 
 ## Lot 11 — Mise à jour de la documentation
 - [ ] Mettre à jour `README.md`, `PLAN.md` et `GLOSSARY.md` pour refléter l'ensemble des corrections, évolutions d'architecture et nouvelles fonctionnalités

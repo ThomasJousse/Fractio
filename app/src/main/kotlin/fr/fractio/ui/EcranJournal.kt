@@ -35,9 +35,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.appli
+import fr.fractio.core.AnalyseurTendancesJournal
 import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.Duree
+import fr.fractio.core.FiltreJournal
 import fr.fractio.core.GeometrieGps
+import fr.fractio.core.JournalFiltres
 import fr.fractio.core.Sortie
 import fr.fractio.gps.PartageGpx
 import kotlinx.coroutines.CancellationException
@@ -48,21 +51,33 @@ fun EcranJournal(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val depot = context.appli.depot
     val journal by depot.journal.collectAsStateWithLifecycle(initialValue = null)
+    val profilVitesses by context.appli.reglages.profilVitesses.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var aSupprimer by remember { mutableStateOf<Sortie?>(null) }
     var aEnregistrerBoucle by remember { mutableStateOf<Sortie?>(null) }
     var aModifierRessenti by remember { mutableStateOf<Sortie?>(null) }
     var sortieOuverte by rememberSaveable { mutableStateOf<String?>(null) }
+    var filtreActif by rememberSaveable { mutableStateOf(FiltreJournal.TOUTES) }
 
     val liste = journal
-    val sousTitre = remember(liste) {
+    val comptages = remember(liste) { liste?.let(JournalFiltres::compter).orEmpty() }
+    val listeFiltree = remember(liste, filtreActif) { liste?.let { JournalFiltres.filtrer(it, filtreActif) } }
+    val tendances = remember(liste, profilVitesses) {
+        if (liste.isNullOrEmpty()) null else AnalyseurTendancesJournal.calculer(liste, profilVitesses, System.currentTimeMillis())
+    }
+    val sousTitre = remember(liste, listeFiltree, filtreActif) {
         when {
             liste.isNullOrEmpty() -> "Tes sorties s'y noteront toutes seules."
             else -> {
-                val nb = if (liste.size == 1) "1 sortie" else "${liste.size} sorties"
-                val totalS = liste.sumOf { it.dureeSecondes }
-                val totalM = liste.sumOf { it.distanceMetres ?: 0 }
+                val visibles = listeFiltree.orEmpty()
+                val nb = if (filtreActif == FiltreJournal.TOUTES) {
+                    if (visibles.size == 1) "1 sortie" else "${visibles.size} sorties"
+                } else {
+                    "${visibles.size} / ${liste.size} sorties"
+                }
+                val totalS = visibles.sumOf { it.dureeSecondes }
+                val totalM = visibles.sumOf { it.distanceMetres ?: 0 }
                 buildList {
                     add(nb)
                     if (totalS >= 60) add(Duree.courte(totalS))
@@ -108,24 +123,67 @@ fun EcranJournal(modifier: Modifier = Modifier) {
                         )
                     }
                 }
-                else -> items(liste, key = { it.id }) { sortie ->
-                    val ouverte = sortieOuverte == sortie.id
-                    LigneJournal(
-                        sortie = sortie,
-                        ouverte = ouverte,
-                        onBasculer = { sortieOuverte = if (ouverte) null else sortie.id },
-                        onModifierRessenti = { aModifierRessenti = sortie },
-                        onEnregistrerBoucle = { aEnregistrerBoucle = sortie },
-                        onExporterGpx = {
-                            PartageGpx.partager(context, sortie).onFailure { err ->
-                                scope.launch {
-                                    snackbar.showSnackbar(err.message ?: "Impossible d'exporter en GPX.")
+                else -> {
+                    tendances?.let { donneesTendances ->
+                        item(key = "tendances") {
+                            CarteTendancesJournal(
+                                tendances = donneesTendances,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
+                    item(key = "filtres") {
+                        BarreFiltresJournal(
+                            filtreActif = filtreActif,
+                            comptages = comptages,
+                            onChoix = { filtreActif = it },
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                        )
+                    }
+                    val visibles = listeFiltree.orEmpty()
+                    if (visibles.isEmpty()) {
+                        item(key = "vide-filtre") {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    when (filtreActif) {
+                                        FiltreJournal.TERMINEES -> "Aucune sortie terminée pour l'instant."
+                                        FiltreJournal.AVEC_GPS -> "Aucune sortie avec suivi GPS pour l'instant."
+                                        FiltreJournal.TOUTES -> "Aucune sortie enregistrée."
+                                    },
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { filtreActif = FiltreJournal.TOUTES }) {
+                                    Text("Voir toutes les sorties")
                                 }
                             }
-                        },
-                        onSupprimer = { aSupprimer = sortie },
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
+                        }
+                    } else {
+                        items(visibles, key = { it.id }) { sortie ->
+                            val ouverte = sortieOuverte == sortie.id
+                            LigneJournal(
+                                sortie = sortie,
+                                ouverte = ouverte,
+                                onBasculer = { sortieOuverte = if (ouverte) null else sortie.id },
+                                onModifierRessenti = { aModifierRessenti = sortie },
+                                onEnregistrerBoucle = { aEnregistrerBoucle = sortie },
+                                onExporterGpx = {
+                                    PartageGpx.partager(context, sortie).onFailure { err ->
+                                        scope.launch {
+                                            snackbar.showSnackbar(err.message ?: "Impossible d'exporter en GPX.")
+                                        }
+                                    }
+                                },
+                                onSupprimer = { aSupprimer = sortie },
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -189,8 +247,17 @@ fun EcranJournal(modifier: Modifier = Modifier) {
             text = { Text("${s.nomSeance}, ${dateSortie(s.debutEpochMs)}") },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch { depot.supprimerSortie(s.id) }
                     aSupprimer = null
+                    scope.launch {
+                        try {
+                            depot.supprimerSortie(s.id)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w("FractioJournal", "Échec de la suppression de la sortie", e)
+                            snackbar.showSnackbar("Impossible de supprimer cette sortie.")
+                        }
+                    }
                 }) { Text("Supprimer") }
             },
             dismissButton = { TextButton(onClick = { aSupprimer = null }) { Text("Annuler") } },
