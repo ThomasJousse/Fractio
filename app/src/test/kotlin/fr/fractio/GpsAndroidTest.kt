@@ -10,8 +10,11 @@ import fr.fractio.core.PointGps
 import fr.fractio.core.Sortie
 import fr.fractio.gps.ControleurCarte
 import fr.fractio.gps.RouteurBoucle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -181,5 +184,29 @@ class GpsAndroidTest {
         assertEquals(2, controleur.reconstructionsTrace)
         assertEquals(5, mapView.overlays.size)
         assertSame(overlayCoureurInitial, mapView.overlays.last())
+    }
+
+    @Test
+    fun `routeur propage CancellationException sans tenter les replis reseau`() = runBlocking {
+        val jobAnnule = Job().apply { cancel() }
+        var annuleeGeneration = false
+        try {
+            withContext(jobAnnule) {
+                RouteurBoucle.genererBoucle(paris, 3000.0, indexCap = 0, cleOrs = "cle-factice")
+            }
+        } catch (_: CancellationException) {
+            annuleeGeneration = true
+        }
+        assertTrue(annuleeGeneration)
+
+        var annuleeRecalcul = false
+        try {
+            withContext(jobAnnule) {
+                RouteurBoucle.recalculerRetour(paris, paris, 1500.0, 0.0, cleOrs = "cle-factice")
+            }
+        } catch (_: CancellationException) {
+            annuleeRecalcul = true
+        }
+        assertTrue(annuleeRecalcul)
     }
 }

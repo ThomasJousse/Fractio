@@ -6,7 +6,10 @@ import fr.fractio.core.GeometrieGps
 import fr.fractio.core.InstructionGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -50,27 +53,36 @@ object RouteurBoucle {
 
         // 1. OpenRouteService natif si clé fournie
         if (cleOrs.isNotBlank()) {
+            ensureActive()
             try {
                 return@withContext boucleOrs(depart, cible, seed = indexCap + 1, cle = cleOrs)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // Repli transparent vers Valhalla / OSRM gratuit
             }
         }
 
         // 2. Valhalla piéton (zéro clé) avec ajustement du facteur de détour si écart > 12 %
+        ensureActive()
         try {
             return@withContext boucleAjustee(depart, cible, cap, sensHoraire) { waypoints ->
                 itineraireValhalla(waypoints)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Repli vers OSRM piéton
         }
 
         // 3. OSRM piéton (zéro clé)
+        ensureActive()
         try {
             return@withContext boucleAjustee(depart, cible, cap, sensHoraire) { waypoints ->
                 itineraireOsrm(waypoints)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw Erreur("Impossible de calculer la boucle (vérifie ta connexion internet). ${e.message.orEmpty()}")
         }
@@ -91,23 +103,32 @@ object RouteurBoucle {
             capActuelDegres = capActuelDegres,
         )
         if (cleOrs.isNotBlank()) {
+            ensureActive()
             try {
                 return@withContext itineraireOrs(waypoints, cleOrs)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
         }
+        ensureActive()
         try {
             return@withContext itineraireValhalla(waypoints)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
+        ensureActive()
         try {
             return@withContext itineraireOsrm(waypoints)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw Erreur("Recalcul impossible hors réseau : ${e.message}")
         }
     }
 
-    private fun boucleAjustee(
+    private suspend fun boucleAjustee(
         depart: PointGps,
         cibleMetres: Double,
         capDegres: Double,
@@ -118,6 +139,7 @@ object RouteurBoucle {
         var meilleur = calculer(GenerateurWaypoints.boucle(depart, cibleMetres, capDegres, facteur, sensHoraire))
         val ratio = meilleur.distanceTotaleMetres / cibleMetres
         if (ratio !in 0.88..1.12) {
+            currentCoroutineContext().ensureActive()
             facteur = (facteur * ratio).coerceIn(1.05, 2.2)
             val essai2 = calculer(GenerateurWaypoints.boucle(depart, cibleMetres, capDegres, facteur, sensHoraire))
             if (abs(essai2.distanceTotaleMetres - cibleMetres) < abs(meilleur.distanceTotaleMetres - cibleMetres)) {
