@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import fr.fractio.FractioAppli
+import fr.fractio.core.CapCardinal
+import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
@@ -13,17 +15,33 @@ import fr.fractio.gps.CapteurGps
 import fr.fractio.gps.RouteurBoucle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Paramètres transmis au routeur pour générer une boucle. */
+data class RequeteBoucle(
+    val depart: PointGps,
+    val distanceCibleMetres: Double,
+    val indexCap: Int,
+    val cleOrs: String,
+    val capDegres: Double?,
+    val sensHoraire: Boolean?,
+)
 
 /** État complet de l'écran de préparation d'une boucle GPS avant le départ. */
 data class EtatDepartBoucle(
     val seance: Seance? = null,
     val chargee: Boolean = false,
-    val distanceCibleMetres: Double = 0.0,
+    val distanceBaseMetres: Double = 0.0,
+    val ajustementDistanceMetres: Int = 0,
+    val capChoisi: CapCardinal? = null,
+    val sensHoraire: Boolean = true,
     val permissionGps: Boolean = false,
     val domicile: PointGps? = null,
     val depart: PointGps? = null,
@@ -31,20 +49,40 @@ data class EtatDepartBoucle(
     val parcours: ParcoursBoucle? = null,
     val chargement: String? = null,
     val erreur: String? = null,
-)
+) {
+    val distanceCibleMetres: Double
+        get() = (distanceBaseMetres + ajustementDistanceMetres).coerceIn(
+            GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES,
+            GenerateurWaypoints.DISTANCE_BOUCLE_MAX_METRES,
+        )
+
+    val peutReduireDistance: Boolean
+        get() = distanceCibleMetres > GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES + 1.0
+
+    val peutAugmenterDistance: Boolean
+        get() = distanceCibleMetres < GenerateurWaypoints.DISTANCE_BOUCLE_MAX_METRES - 1.0
+}
 
 /**
  * Pilote l'écran [EcranDepartBoucle] : charge la séance, résout le point de départ
- * (GPS ou Domicile), lance le calcul de boucle et annule proprement toute requête
- * précédente en cas de double appui ou de changement d'orientation.
+ * (GPS ou Domicile), applique les réglages de boucle (cap, sens, distance ± 500 m),
+ * lance le calcul et annule proprement toute requête précédente.
  */
 class DepartBoucleViewModel(
     private val appli: FractioAppli,
     private val seanceId: String,
     permissionInitiale: Boolean = CapteurGps.autorisationAccordee(appli),
+    private val debounceAjustementMs: Long = 350L,
     private val lirePositionGps: suspend (Context) -> PointGps? = { CapteurGps.positionActuelle(it) },
-    private val genererBoucle: suspend (PointGps, Double, Int, String) -> ParcoursBoucle = { depart, distance, indexCap, cleOrs ->
-        RouteurBoucle.genererBoucle(depart, distance, indexCap, cleOrs)
+    private val genererBoucle: suspend (RequeteBoucle) -> ParcoursBoucle = { req ->
+        RouteurBoucle.genererBoucle(
+            depart = req.depart,
+            distanceCibleMetres = req.distanceCibleMetres,
+            indexCap = req.indexCap,
+            cleOrs = req.cleOrs,
+            capDegres = req.capDegres,
+            sensHoraire = req.sensHoraire,
+        )
     },
 ) : ViewModel() {
 
@@ -52,12 +90,15 @@ class DepartBoucleViewModel(
         EtatDepartBoucle(
             permissionGps = permissionInitiale,
             domicile = appli.reglages.domicile.value,
+            sensHoraire = (appli.reglages.indexCapBoucle / 8) % 2 == 0,
         ),
     )
     val etat: StateFlow<EtatDepartBoucle> = _etat.asStateFlow()
 
     private var jobCalcul: Job? = null
     private var requeteId = 0
+    private var varianteCap = 0
+    private var sensForce = false
 
     init {
         viewModelScope.launch {
@@ -68,7 +109,7 @@ class DepartBoucleViewModel(
                 it.copy(
                     seance = seance,
                     chargee = true,
-                    distanceCibleMetres = distance,
+                    distanceBaseMetres = distance,
                 )
             }
             declencherSiPret()
@@ -83,7 +124,7 @@ class DepartBoucleViewModel(
             appli.reglages.profilVitesses.collect { vitesses ->
                 val seance = _etat.value.seance ?: return@collect
                 val distance = vitesses.distanceEstimeeMetres(seance.miseAPlat())
-                _etat.update { it.copy(distanceCibleMetres = distance) }
+                _etat.update { it.copy(distanceBaseMetres = distance) }
             }
         }
     }
@@ -95,7 +136,37 @@ class DepartBoucleViewModel(
         }
     }
 
-    fun calculerBoucle(nouveauCap: Boolean) {
+    /** Sélectionne (ou relâche en mode libre si déjà actif) un cap cardinal N / E / S / O. */
+    fun choisirCap(cap: CapCardinal) {
+        varianteCap = 0
+        _etat.update { courant ->
+            courant.copy(capChoisi = if (courant.capChoisi == cap) null else cap)
+        }
+        calculerBoucle(nouveauCap = false)
+    }
+
+    /** Inverse le sens de parcours (horaire ↔ antihoraire) et recalcule la boucle. */
+    fun inverserSens() {
+        sensForce = true
+        _etat.update { it.copy(sensHoraire = !it.sensHoraire) }
+        calculerBoucle(nouveauCap = false)
+    }
+
+    /** Ajuste la distance cible par pas de ± 500 m (dans les bornes autorisées) avec recalcul différé. */
+    fun ajusterDistance(deltaMetres: Int) {
+        val courant = _etat.value
+        val actuelle = courant.distanceCibleMetres
+        val cible = (actuelle + deltaMetres).coerceIn(
+            GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES,
+            GenerateurWaypoints.DISTANCE_BOUCLE_MAX_METRES,
+        )
+        if (abs(cible - actuelle) < 1.0) return
+        val nouvelAjustement = (cible - courant.distanceBaseMetres).roundToInt()
+        _etat.update { it.copy(ajustementDistanceMetres = nouvelAjustement) }
+        calculerBoucle(nouveauCap = false, delaiMs = debounceAjustementMs)
+    }
+
+    fun calculerBoucle(nouveauCap: Boolean, delaiMs: Long = 0L) {
         val seance = _etat.value.seance ?: return
         jobCalcul?.cancel()
         val id = ++requeteId
@@ -106,18 +177,39 @@ class DepartBoucleViewModel(
                 _etat.update { it.copy(chargement = null) }
                 return@launch
             }
-            val origine = etatDebut.depart ?: resoudreOrigine(id) ?: return@launch
-            val indexCap = if (nouveauCap) {
+            if (delaiMs > 0L) delay(delaiMs)
+
+            val origine = _etat.value.depart ?: resoudreOrigine(id) ?: return@launch
+            val capChoisi = _etat.value.capChoisi
+            val indexCap = if (nouveauCap && capChoisi == null) {
                 (appli.reglages.indexCapBoucle + 1).also { appli.reglages.indexCapBoucle = it }
             } else {
                 appli.reglages.indexCapBoucle
             }
+            if (nouveauCap && capChoisi != null) {
+                varianteCap = (varianteCap + 1) % 3
+            } else if (nouveauCap && !sensForce) {
+                _etat.update { it.copy(sensHoraire = (indexCap / 8) % 2 == 0) }
+            }
+
+            val capDegres = capChoisi?.let { GenerateurWaypoints.capPourChoix(it, indexCap, varianteCap) }
+            val sensParam = if (sensForce || capChoisi != null) _etat.value.sensHoraire else null
             val distanceCible = _etat.value.distanceCibleMetres
+
             _etat.update {
                 it.copy(chargement = "Tracé de ta boucle (~${GeometrieGps.formaterDistance(distanceCible.toInt())})…")
             }
             try {
-                val resultat = genererBoucle(origine, distanceCible, indexCap, appli.reglages.cleOrs)
+                val resultat = genererBoucle(
+                    RequeteBoucle(
+                        depart = origine,
+                        distanceCibleMetres = distanceCible,
+                        indexCap = indexCap,
+                        cleOrs = appli.reglages.cleOrs,
+                        capDegres = capDegres,
+                        sensHoraire = sensParam,
+                    ),
+                )
                 if (id == requeteId) {
                     _etat.update { it.copy(parcours = resultat) }
                 }

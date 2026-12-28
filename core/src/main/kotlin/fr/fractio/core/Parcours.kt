@@ -102,16 +102,40 @@ object AnnoncesGps {
     }
 }
 
+/** Orientation cardinale choisie pour piloter le départ d'une boucle. */
+enum class CapCardinal(
+    val libelleCourt: String,
+    val libelle: String,
+    val degres: Double,
+) {
+    NORD("N", "Nord", 0.0),
+    EST("E", "Est", 90.0),
+    SUD("S", "Sud", 180.0),
+    OUEST("O", "Ouest", 270.0),
+}
+
 /**
  * Calcule les points de passage pour former une boucle propre autour du point de départ,
  * ainsi que des variantes de retour ajustées en cours de sortie.
  */
 object GenerateurWaypoints {
 
+    const val DISTANCE_BOUCLE_MIN_METRES = 600.0
+    const val DISTANCE_BOUCLE_MAX_METRES = 45_000.0
+    const val PAS_DISTANCE_BOUCLE_METRES = 500
+
     /** 8 orientations réparties pour varier naturellement à chaque « Autre boucle ». */
     private val CAPS = doubleArrayOf(0.0, 90.0, 180.0, 270.0, 45.0, 135.0, 225.0, 315.0)
+    private val DECALAGES_VARIANTE = doubleArrayOf(0.0, 22.0, -22.0)
 
     fun capPourIndex(index: Int): Double = CAPS[((index % CAPS.size) + CAPS.size) % CAPS.size]
+
+    /** Retourne le cap en degrés pour un choix cardinal éventuel et sa variante (0°, +22°, −22°). */
+    fun capPourChoix(capChoisi: CapCardinal?, indexCap: Int, variante: Int = 0): Double {
+        if (capChoisi == null) return capPourIndex(indexCap)
+        val idx = ((variante % DECALAGES_VARIANTE.size) + DECALAGES_VARIANTE.size) % DECALAGES_VARIANTE.size
+        return (capChoisi.degres + DECALAGES_VARIANTE[idx] + 360.0) % 360.0
+    }
 
     /**
      * Génère 3 points de passage formant une boucle quasi-circulaire [depart -> P1 -> P2 -> P3 -> depart]
@@ -127,7 +151,7 @@ object GenerateurWaypoints {
         facteurDetour: Double = 1.32,
         sensHoraire: Boolean = true,
     ): List<PointGps> {
-        val cible = distanceCibleMetres.coerceIn(600.0, 45_000.0)
+        val cible = distanceCibleMetres.coerceIn(DISTANCE_BOUCLE_MIN_METRES, DISTANCE_BOUCLE_MAX_METRES)
         // Pour un losange arrondi inscrit dans un cercle de rayon R (centre décalé de R selon cap),
         // le périmètre à vol d'oiseau vaut ~ 4 * sqrt(2) * R ≈ 5,65 * R (ou ~ 2*PI*R pour un cercle).
         val rayon = (cible / (facteurDetour * 2.0 * PI)).coerceAtLeast(80.0)

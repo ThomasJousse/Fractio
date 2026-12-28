@@ -26,10 +26,10 @@
 - [x] Vérifier la taille ou l'empreinte SHA-256 de l'APK téléchargé dans `MiseAJour.kt` avant de lancer `PackageInstaller`
 
 ## Lot 6 — Distance estimée en direct dans l'éditeur de séance
-- [ ] Afficher la distance estimée en direct dans le bandeau Résumé de `EcranEditeur.kt`, calculée à partir de `ProfilVitesses`
+- [x] Afficher la distance estimée en direct dans le bandeau Résumé de `EcranEditeur.kt`, calculée à partir de `ProfilVitesses`
 
 ## Lot 7 — Pilotage fin de la boucle avant le départ
-- [ ] Permettre dans `EcranDepartBoucle.kt` de choisir un cap (N / E / S / O), d'inverser le sens (horaire / antihoraire) et d'ajuster la distance cible (± 500 m)
+- [x] Permettre dans `EcranDepartBoucle.kt` de choisir un cap (N / E / S / O), d'inverser le sens (horaire / antihoraire) et d'ajuster la distance cible (± 500 m)
 
 ## Lot 8 — Boucles favorites hors-ligne et export GPX
 - [ ] Permettre d'enregistrer une boucle réussie (depuis l'écran de départ ou depuis le journal) pour pouvoir la rejouer sans réseau

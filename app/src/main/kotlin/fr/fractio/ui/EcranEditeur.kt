@@ -64,12 +64,15 @@ import fr.fractio.core.Bloc
 import fr.fractio.core.Duree
 import fr.fractio.core.Element
 import fr.fractio.core.Etape
+import fr.fractio.core.GeometrieGps
+import fr.fractio.core.ProfilVitesses
 import fr.fractio.core.REPETITIONS_MAX
 import fr.fractio.core.REPETITIONS_MIN
 import fr.fractio.core.Seance
 import fr.fractio.core.TypePartie
 import fr.fractio.core.dureeSecondes
 import fr.fractio.core.miseAPlat
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -221,6 +224,7 @@ fun EcranEditeur(
     val vm: EditeurViewModel = viewModel(key = "editeur-$seanceId-$ouverture") { EditeurViewModel(appli, seanceId) }
     val seance by vm.seance.collectAsStateWithLifecycle()
     val chargee by vm.chargee.collectAsStateWithLifecycle()
+    val profilVitesses by appli.reglages.profilVitesses.collectAsStateWithLifecycle()
     val retour = {
         vm.quitter()
         onRetour()
@@ -288,7 +292,7 @@ fun EcranEditeur(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Resume(s)
+            Resume(s, profilVitesses)
             for (type in TypePartie.entries) {
                 Partie(s, type, vm)
             }
@@ -298,8 +302,11 @@ fun EcranEditeur(
 }
 
 @Composable
-private fun Resume(s: Seance) {
+private fun Resume(s: Seance, profilVitesses: ProfilVitesses) {
     val etapes = remember(s) { s.miseAPlat() }
+    val distanceEstimeeMetres = remember(etapes, profilVitesses) {
+        profilVitesses.distanceEstimeeMetres(etapes).roundToInt()
+    }
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = Washi.sakuraPale) {
         Box {
             Seigaiha(
@@ -315,7 +322,27 @@ private fun Resume(s: Seance) {
                     )
                     .padding(20.dp),
             ) {
-                Text("Durée totale", style = MaterialTheme.typography.labelLarge, color = Washi.sumiDoux)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Durée totale", style = MaterialTheme.typography.labelLarge, color = Washi.sumiDoux)
+                    if (s.estJouable && distanceEstimeeMetres > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Washi.papierClair.copy(alpha = 0.9f),
+                        ) {
+                            Text(
+                                "~${GeometrieGps.formaterDistance(distanceEstimeeMetres)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Washi.sumi,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(Duree.chrono(s.dureeTotaleSecondes), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Black)
                     Spacer(Modifier.width(12.dp))

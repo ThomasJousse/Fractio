@@ -135,6 +135,15 @@ fun EcranDepartBoucle(
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
 
+            if (etat.permissionGps || etat.domicile != null) {
+                PanneauPilotageBoucle(
+                    etat = etat,
+                    onChoisirCap = vm::choisirCap,
+                    onInverserSens = vm::inverserSens,
+                    onAjusterDistance = vm::ajusterDistance,
+                )
+            }
+
             BandeauResultatBoucle(
                 etat = etat,
                 onAutreBoucle = { vm.calculerBoucle(nouveauCap = true) },

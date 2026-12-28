@@ -49,8 +49,9 @@ class InterfaceTest {
         compose.onNodeWithText("Nouvelle séance", useUnmergedTree = true).performClick()
 
         attendreTexte("Nom de la séance")
-        // Séance neuve : 10 min de footing + 5 min de marche.
+        // Séance neuve : 10 min de footing (8 km/h) + 5 min de marche (5 km/h) = 15:00 et ~1,8 km.
         attendreTexte("15:00")
+        attendreTexte("~1,8 km")
 
         // « + Bloc » de la partie Corps (le 2e des trois boutons Bloc)
         val boutonBloc = compose.onAllNodesWithText("Bloc", useUnmergedTree = true)[1]
@@ -58,7 +59,9 @@ class InterfaceTest {
         boutonBloc.performClick()
         attendreTexte("6 ×")
         attendreTexte("27:00")
+        attendreTexte("~3,4 km")
         compose.onNodeWithText("27:00", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("~3,4 km", useUnmergedTree = true).assertIsDisplayed()
 
         compose.onNodeWithContentDescriptionRetour()
         attendreTexte("27 min · 14 étapes")

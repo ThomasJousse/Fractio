@@ -3,8 +3,10 @@ package fr.fractio
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
+import fr.fractio.core.CapCardinal
 import fr.fractio.core.Catalogue
 import fr.fractio.core.DirectionVirage
+import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
@@ -15,6 +17,7 @@ import fr.fractio.gps.ControleurCarte
 import fr.fractio.gps.RouteurBoucle
 import fr.fractio.gps.configurerOsmdroid
 import fr.fractio.ui.DepartBoucleViewModel
+import fr.fractio.ui.RequeteBoucle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
@@ -245,8 +248,9 @@ class GpsAndroidTest {
             appli = appli,
             seanceId = seanceId,
             permissionInitiale = true,
+            debounceAjustementMs = 0L,
             lirePositionGps = { paris },
-            genererBoucle = { _, _, _, _ ->
+            genererBoucle = { _ ->
                 val numero = ++appels
                 if (numero == 1) {
                     try {
@@ -290,5 +294,74 @@ class GpsAndroidTest {
         assertEquals(boucle2, vm.etat.value.parcours)
         assertNull(vm.etat.value.chargement)
         assertNull(vm.etat.value.erreur)
+    }
+
+    @Test
+    fun `departBoucleViewModel pilote cap cardinal, sens et distance cible par pas de 500 m`() {
+        val seanceId = Catalogue.circuits.first().seance.id
+        val requetes = mutableListOf<RequeteBoucle>()
+
+        fun attendreRequetes(nb: Int) {
+            repeat(30) {
+                Thread.sleep(5)
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+                if (requetes.size >= nb) return
+            }
+        }
+
+        val vm = DepartBoucleViewModel(
+            appli = appli,
+            seanceId = seanceId,
+            permissionInitiale = true,
+            debounceAjustementMs = 0L,
+            lirePositionGps = { paris },
+            genererBoucle = { req ->
+                requetes += req
+                ParcoursBoucle(paris, listOf(paris, GeometrieGps.deplacer(paris, 500.0, req.capDegres ?: 0.0), paris), emptyList(), req.distanceCibleMetres.toInt())
+            },
+        )
+
+        attendreRequetes(1)
+        val distanceBase = vm.etat.value.distanceCibleMetres
+        assertNull(vm.etat.value.capChoisi)
+        assertNull(requetes.last().capDegres)
+
+        // Choix du cap Est (90°)
+        vm.choisirCap(CapCardinal.EST)
+        attendreRequetes(2)
+        assertEquals(CapCardinal.EST, vm.etat.value.capChoisi)
+        assertEquals(90.0, requetes.last().capDegres!!, 0.01)
+
+        // « Autre boucle » sur cap verrouillé explore une variante (+22° → 112°)
+        vm.calculerBoucle(nouveauCap = true)
+        attendreRequetes(3)
+        assertEquals(CapCardinal.EST, vm.etat.value.capChoisi)
+        assertEquals(112.0, requetes.last().capDegres!!, 0.01)
+
+        // Inversion du sens horaire ↔ antihoraire
+        val sensAvant = vm.etat.value.sensHoraire
+        vm.inverserSens()
+        attendreRequetes(4)
+        assertEquals(!sensAvant, vm.etat.value.sensHoraire)
+        assertEquals(!sensAvant, requetes.last().sensHoraire)
+
+        // Ajustement distance +500 m puis −500 m
+        vm.ajusterDistance(+GenerateurWaypoints.PAS_DISTANCE_BOUCLE_METRES)
+        attendreRequetes(5)
+        assertEquals(distanceBase + 500.0, vm.etat.value.distanceCibleMetres, 1.0)
+        assertEquals(distanceBase + 500.0, requetes.last().distanceCibleMetres, 1.0)
+
+        // Réduction répétée : ne descend jamais sous la borne minimale (600 m)
+        repeat(20) { vm.ajusterDistance(-GenerateurWaypoints.PAS_DISTANCE_BOUCLE_METRES) }
+        attendreRequetes(6)
+        assertEquals(GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES, vm.etat.value.distanceCibleMetres, 1.0)
+        assertFalse(vm.etat.value.peutReduireDistance)
+        assertTrue(vm.etat.value.peutAugmenterDistance)
+
+        // Relâcher le cap Est en recliquant dessus repasse en mode libre
+        vm.choisirCap(CapCardinal.EST)
+        attendreRequetes(7)
+        assertNull(vm.etat.value.capChoisi)
+        assertNull(requetes.last().capDegres)
     }
 }

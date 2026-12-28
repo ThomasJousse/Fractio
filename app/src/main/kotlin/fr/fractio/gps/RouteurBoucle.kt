@@ -44,18 +44,30 @@ object RouteurBoucle {
     suspend fun genererBoucle(
         depart: PointGps,
         distanceCibleMetres: Double,
-        indexCap: Int,
+        indexCap: Int = 0,
         cleOrs: String = "",
+        capDegres: Double? = null,
+        sensHoraire: Boolean? = null,
     ): ParcoursBoucle = withContext(Dispatchers.IO) {
-        val cible = distanceCibleMetres.coerceIn(600.0, 45_000.0)
-        val cap = GenerateurWaypoints.capPourIndex(indexCap)
-        val sensHoraire = (indexCap / 8) % 2 == 0
+        val cible = distanceCibleMetres.coerceIn(
+            GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES,
+            GenerateurWaypoints.DISTANCE_BOUCLE_MAX_METRES,
+        )
+        val cap = capDegres ?: GenerateurWaypoints.capPourIndex(indexCap)
+        val horaire = sensHoraire ?: ((indexCap / 8) % 2 == 0)
+        val pilotageExplicite = capDegres != null || sensHoraire != null
 
-        // 1. OpenRouteService natif si clé fournie
+        // 1. OpenRouteService si clé fournie (waypoints dirigés si cap/sens imposés, sinon round_trip natif)
         if (cleOrs.isNotBlank()) {
             ensureActive()
             try {
-                return@withContext boucleOrs(depart, cible, seed = indexCap + 1, cle = cleOrs)
+                return@withContext if (pilotageExplicite) {
+                    boucleAjustee(depart, cible, cap, horaire) { waypoints ->
+                        itineraireOrs(waypoints, cleOrs)
+                    }
+                } else {
+                    boucleOrs(depart, cible, seed = indexCap + 1, cle = cleOrs)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -66,7 +78,7 @@ object RouteurBoucle {
         // 2. Valhalla piéton (zéro clé) avec ajustement du facteur de détour si écart > 12 %
         ensureActive()
         try {
-            return@withContext boucleAjustee(depart, cible, cap, sensHoraire) { waypoints ->
+            return@withContext boucleAjustee(depart, cible, cap, horaire) { waypoints ->
                 itineraireValhalla(waypoints)
             }
         } catch (e: CancellationException) {
@@ -78,7 +90,7 @@ object RouteurBoucle {
         // 3. OSRM piéton (zéro clé)
         ensureActive()
         try {
-            return@withContext boucleAjustee(depart, cible, cap, sensHoraire) { waypoints ->
+            return@withContext boucleAjustee(depart, cible, cap, horaire) { waypoints ->
                 itineraireOsrm(waypoints)
             }
         } catch (e: CancellationException) {

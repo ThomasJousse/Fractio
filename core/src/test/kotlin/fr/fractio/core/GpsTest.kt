@@ -119,6 +119,26 @@ class GpsTest {
     }
 
     @Test
+    fun `cap cardinal et sens horaire ou antihoraire orientent les waypoints`() {
+        assertEquals(0.0, GenerateurWaypoints.capPourChoix(CapCardinal.NORD, indexCap = 3, variante = 0))
+        assertEquals(22.0, GenerateurWaypoints.capPourChoix(CapCardinal.NORD, indexCap = 3, variante = 1))
+        assertEquals(338.0, GenerateurWaypoints.capPourChoix(CapCardinal.NORD, indexCap = 3, variante = 2))
+        assertEquals(90.0, GenerateurWaypoints.capPourChoix(CapCardinal.EST, indexCap = 0, variante = 0))
+        assertEquals(180.0, GenerateurWaypoints.capPourChoix(CapCardinal.SUD, indexCap = 0, variante = 0))
+        assertEquals(270.0, GenerateurWaypoints.capPourChoix(CapCardinal.OUEST, indexCap = 0, variante = 0))
+
+        // Mode libre (capChoisi == null) reprend le cycle indexCap
+        assertEquals(GenerateurWaypoints.capPourIndex(5), GenerateurWaypoints.capPourChoix(null, indexCap = 5))
+
+        // Horaire vs antihoraire inverse P1 et P3 autour du centre
+        val horaire = GenerateurWaypoints.boucle(paris, 3000.0, capDegres = 0.0, sensHoraire = true)
+        val antihoraire = GenerateurWaypoints.boucle(paris, 3000.0, capDegres = 0.0, sensHoraire = false)
+        assertEquals(horaire[2], antihoraire[2]) // sommet opposé identique
+        assertTrue(horaire[1].lon < paris.lon) // P1 à l'ouest en sens horaire vers le Nord
+        assertTrue(antihoraire[1].lon > paris.lon) // P1 à l'est en sens antihoraire vers le Nord
+    }
+
+    @Test
     fun `guidage annonce les virages, detecte le hors parcours et ajuste a mi-parcours`() {
         val p0 = paris
         val p1 = GeometrieGps.deplacer(p0, 300.0, 0.0)
