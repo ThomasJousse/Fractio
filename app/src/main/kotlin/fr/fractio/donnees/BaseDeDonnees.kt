@@ -34,6 +34,16 @@ data class SortieEntite(
     val seanceOriginaleId: String? = null,
 )
 
+/** Une boucle GPS favorite enregistrée pour une utilisation hors-ligne. */
+@Entity(tableName = "boucles_favorites")
+data class BoucleFavoriteEntite(
+    @PrimaryKey val id: String,
+    val nom: String,
+    val creeLeEpochMs: Long,
+    val distanceMetres: Int,
+    val parcoursJson: String,
+)
+
 @Dao
 interface SeanceDao {
     @Query("SELECT * FROM seances ORDER BY ordre")
@@ -70,8 +80,31 @@ interface SortieDao {
     suspend fun supprimer(id: String)
 }
 
-@Database(entities = [SeanceEntite::class, SortieEntite::class], version = 4, exportSchema = true)
+@Dao
+interface BoucleFavoriteDao {
+    @Query("SELECT * FROM boucles_favorites ORDER BY creeLeEpochMs DESC")
+    fun toutes(): Flow<List<BoucleFavoriteEntite>>
+
+    @Query("SELECT * FROM boucles_favorites ORDER BY creeLeEpochMs DESC")
+    suspend fun liste(): List<BoucleFavoriteEntite>
+
+    @Query("SELECT * FROM boucles_favorites WHERE id = :id")
+    suspend fun parId(id: String): BoucleFavoriteEntite?
+
+    @Upsert
+    suspend fun enregistrer(boucle: BoucleFavoriteEntite)
+
+    @Query("DELETE FROM boucles_favorites WHERE id = :id")
+    suspend fun supprimer(id: String)
+}
+
+@Database(
+    entities = [SeanceEntite::class, SortieEntite::class, BoucleFavoriteEntite::class],
+    version = 5,
+    exportSchema = true,
+)
 abstract class BaseFractio : RoomDatabase() {
     abstract fun seances(): SeanceDao
     abstract fun sorties(): SortieDao
+    abstract fun bouclesFavorites(): BoucleFavoriteDao
 }

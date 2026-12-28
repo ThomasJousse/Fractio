@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,7 +24,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.Duree
+import fr.fractio.core.ExportGpx
 import fr.fractio.core.FormateurStats
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.Sortie
@@ -40,6 +45,8 @@ internal fun DetailsSortie(
     sortie: Sortie,
     vitesseMoy: Double?,
     allureMoy: String?,
+    onEnregistrerBoucle: () -> Unit,
+    onExporterGpx: () -> Unit,
     onSupprimer: () -> Unit,
 ) {
     val stats = sortie.stats
@@ -91,6 +98,46 @@ internal fun DetailsSortie(
 
         if (stats != null && stats.kilometres.isNotEmpty()) {
             BlocKilometres(stats.kilometres)
+        }
+
+        val peutSauverBoucle = BouclesFavorites.parcoursDepuisSortie(sortie) != null
+        val peutExporterGpx = ExportGpx.peutExporter(sortie)
+        if (peutSauverBoucle || peutExporterGpx) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (peutSauverBoucle) {
+                    OutlinedButton(
+                        onClick = onEnregistrerBoucle,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Default.FavoriteBorder,
+                            contentDescription = null,
+                            tint = Washi.ume,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Enregistrer boucle", maxLines = 1)
+                    }
+                }
+                if (peutExporterGpx) {
+                    OutlinedButton(
+                        onClick = onExporterGpx,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            Icons.Default.Share,
+                            contentDescription = null,
+                            tint = Washi.mizuFonce,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Exporter en GPX", maxLines = 1)
+                    }
+                }
+            }
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

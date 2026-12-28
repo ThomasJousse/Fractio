@@ -1,8 +1,16 @@
 package fr.fractio
 
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Looper
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
+import fr.fractio.core.BoucleFavorite
+import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.CapCardinal
 import fr.fractio.core.Catalogue
 import fr.fractio.core.DirectionVirage
@@ -11,9 +19,11 @@ import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import fr.fractio.core.Sortie
+import fr.fractio.core.StatsSortie
 import fr.fractio.gps.CACHE_TUILES_MAX_OCTETS
 import fr.fractio.gps.CACHE_TUILES_TRIM_OCTETS
 import fr.fractio.gps.ControleurCarte
+import fr.fractio.gps.PartageGpx
 import fr.fractio.gps.RouteurBoucle
 import fr.fractio.gps.configurerOsmdroid
 import fr.fractio.ui.DepartBoucleViewModel
@@ -36,7 +46,8 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.views.MapView
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import android.os.Looper
+import java.io.File
+import java.io.IOException
 import java.time.Duration
 
 /** Tests d'intégration Android pour le routeur (Valhalla/OSRM/ORS), les réglages GPS et la sauvegarde. */
@@ -363,5 +374,116 @@ class GpsAndroidTest {
         attendreRequetes(7)
         assertNull(vm.etat.value.capChoisi)
         assertNull(requetes.last().capDegres)
+    }
+
+    @Test
+    fun `boucles favorites se rejouent hors ligne sans reseau et survivent a export import`() = runBlocking {
+        val p1 = GeometrieGps.deplacer(paris, 400.0, 0.0)
+        val p2 = GeometrieGps.deplacer(p1, 400.0, 90.0)
+        val parcoursSauve = ParcoursBoucle(paris, listOf(paris, p1, p2, paris), emptyList(), 1350, "OpenStreetMap (Valhalla)")
+        val favorite = BouclesFavorites.depuisParcours(parcoursSauve, "Tour du quartier", 1_766_000_000_000L)
+
+        appli.depot.enregistrerBoucleFavorite(favorite)
+        val favorites = appli.depot.bouclesFavorites.first { liste -> liste.any { it.id == favorite.id } }
+        assertTrue(favorites.any { it.nom == "Tour du quartier" })
+
+        // Simule un écran de départ totalement hors-ligne (le routeur échoue)
+        val seanceId = Catalogue.circuits.first().seance.id
+        val vm = DepartBoucleViewModel(
+            appli = appli,
+            seanceId = seanceId,
+            permissionInitiale = true,
+            debounceAjustementMs = 0L,
+            lirePositionGps = { paris },
+            genererBoucle = { throw IOException("Pas de réseau") },
+        )
+
+        repeat(30) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            if (vm.etat.value.erreur != null && vm.etat.value.bouclesFavorites.any { it.id == favorite.id }) return@repeat
+        }
+        assertNotNull(vm.etat.value.erreur)
+        assertNull(vm.etat.value.parcours)
+
+        // Sélectionner la boucle favorite charge le tracé sans réseau et efface l'erreur
+        vm.selectionnerBoucleFavorite(favorite)
+        assertEquals(parcoursSauve, vm.etat.value.parcours)
+        assertEquals(favorite.id, vm.etat.value.boucleFavoriteActiveId)
+        assertNull(vm.etat.value.erreur)
+        assertNull(vm.etat.value.chargement)
+
+        // Sauvegarde JSON aller-retour
+        val json = appli.depot.exporter(appli.reglages)
+        appli.depot.supprimerBoucleFavorite(favorite.id)
+        val apresSuppr = appli.depot.bouclesFavorites.first { liste -> liste.none { it.id == favorite.id } }
+        assertFalse(apresSuppr.any { it.id == favorite.id })
+
+        val resultat = appli.depot.importer(json, appli.reglages)
+        assertTrue(resultat.bouclesFavoritesAjoutees.any { it.id == favorite.id })
+        val restaurees = appli.depot.bouclesFavorites.first { liste -> liste.any { it.id == favorite.id } }
+        assertTrue(restaurees.any { it.nom == "Tour du quartier" })
+        appli.depot.supprimerBoucleFavorite(favorite.id)
+    }
+
+    @Test
+    fun `partage gpx ecrit le fichier en cache et prepare un intent FileProvider valide`() {
+        val p1 = GeometrieGps.deplacer(paris, 350.0, 0.0)
+        val p2 = GeometrieGps.deplacer(p1, 350.0, 90.0)
+        val sortie = Sortie(
+            debutEpochMs = 1_766_000_000_000L,
+            nomSeance = "Sortie GPX",
+            terminee = true,
+            dureeSecondes = 900,
+            distanceMetres = 1050,
+            stats = StatsSortie(
+                dureePrevueSecondes = 900,
+                etapesTerminees = 2,
+                etapesTotales = 2,
+                trace = listOf(paris, p1, p2, paris),
+            ),
+        )
+
+        val autorite = "${appli.packageName}.fichiers"
+        val provider = appli.packageManager.resolveContentProvider(autorite, PackageManager.GET_META_DATA)
+        assertNotNull("FileProvider doit être déclaré dans le manifeste", provider)
+        assertFalse(provider!!.exported)
+        assertTrue(provider.grantUriPermissions)
+        assertEquals(R.xml.chemins_partage, provider.metaData?.getInt("android.support.FILE_PROVIDER_PATHS"))
+
+        // AndroidX FileProvider 1.15 vérifie `rootPath + '/'`, ce qui échoue uniquement sous JVM Windows (`\`).
+        val resoudreUri: (android.content.Context, String, File) -> Uri = if (File.separatorChar == '/') {
+            FileProvider::getUriForFile
+        } else {
+            { _, auth, f -> Uri.parse("content://$auth/exports_gpx/${f.name}") }
+        }
+        val (fichier, chooser) = PartageGpx.preparerIntentPartage(appli, sortie, resoudreUri)
+        assertTrue(fichier.exists())
+        assertEquals(File(appli.cacheDir, "gpx").canonicalFile, fichier.parentFile?.canonicalFile)
+        assertTrue(fichier.name.endsWith(".gpx"))
+        val contenu = fichier.readText()
+        assertTrue("<gpx version=\"1.1\"" in contenu)
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+
+        @Suppress("DEPRECATION")
+        val envoi = if (Build.VERSION.SDK_INT >= 33) {
+            chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        } else {
+            chooser.getParcelableExtra(Intent.EXTRA_INTENT)
+        }
+        assertNotNull(envoi)
+        assertEquals(Intent.ACTION_SEND, envoi!!.action)
+        assertEquals("application/gpx+xml", envoi.type)
+        assertTrue((envoi.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+
+        @Suppress("DEPRECATION")
+        val uri = if (Build.VERSION.SDK_INT >= 33) {
+            envoi.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            envoi.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        assertNotNull(uri)
+        assertEquals("content", uri!!.scheme)
+        assertEquals(autorite, uri.authority)
     }
 }

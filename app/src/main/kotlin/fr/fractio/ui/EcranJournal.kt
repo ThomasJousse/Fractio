@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +24,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,10 +46,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.appli
+import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.Duree
 import fr.fractio.core.FormateurStats
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.Sortie
+import fr.fractio.gps.PartageGpx
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -63,10 +69,13 @@ fun dateSortie(epochMs: Long): String =
 
 @Composable
 fun EcranJournal(modifier: Modifier = Modifier) {
-    val depot = LocalContext.current.appli.depot
+    val context = LocalContext.current
+    val depot = context.appli.depot
     val journal by depot.journal.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
     var aSupprimer by remember { mutableStateOf<Sortie?>(null) }
+    var aEnregistrerBoucle by remember { mutableStateOf<Sortie?>(null) }
     var sortieOuverte by rememberSaveable { mutableStateOf<String?>(null) }
 
     val liste = journal
@@ -86,46 +95,84 @@ fun EcranJournal(modifier: Modifier = Modifier) {
         }
     }
 
-    LazyColumn(
-        modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(key = "bandeau") {
-            Bandeau(
-                titre = "Journal",
-                sousTitre = sousTitre,
-                fond = Washi.mizuPale,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-            )
-        }
-        when {
-            liste == null -> Unit
-            liste.isEmpty() -> item(key = "vide") {
-                Column(
-                    Modifier.fillMaxWidth().padding(40.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    EstampeFuji(Modifier.width(200.dp).height(136.dp))
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        "Le journal est vide.\nChaque sortie, terminée ou arrêtée, s'y note toute seule.",
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { margesInternes ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(margesInternes).background(MaterialTheme.colorScheme.background),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "bandeau") {
+                Bandeau(
+                    titre = "Journal",
+                    sousTitre = sousTitre,
+                    fond = Washi.mizuPale,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                )
+            }
+            when {
+                liste == null -> Unit
+                liste.isEmpty() -> item(key = "vide") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        EstampeFuji(Modifier.width(200.dp).height(136.dp))
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            "Le journal est vide.\nChaque sortie, terminée ou arrêtée, s'y note toute seule.",
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                else -> items(liste, key = { it.id }) { sortie ->
+                    val ouverte = sortieOuverte == sortie.id
+                    LigneJournal(
+                        sortie = sortie,
+                        ouverte = ouverte,
+                        onBasculer = { sortieOuverte = if (ouverte) null else sortie.id },
+                        onEnregistrerBoucle = { aEnregistrerBoucle = sortie },
+                        onExporterGpx = {
+                            PartageGpx.partager(context, sortie).onFailure { err ->
+                                scope.launch {
+                                    snackbar.showSnackbar(err.message ?: "Impossible d'exporter en GPX.")
+                                }
+                            }
+                        },
+                        onSupprimer = { aSupprimer = sortie },
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
             }
-            else -> items(liste, key = { it.id }) { sortie ->
-                val ouverte = sortieOuverte == sortie.id
-                LigneJournal(
-                    sortie = sortie,
-                    ouverte = ouverte,
-                    onBasculer = { sortieOuverte = if (ouverte) null else sortie.id },
-                    onSupprimer = { aSupprimer = sortie },
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
+        }
+    }
+
+    aEnregistrerBoucle?.let { s ->
+        val parcours = BouclesFavorites.parcoursDepuisSortie(s)
+        if (parcours != null) {
+            DialogueEnregistrerBoucle(
+                nomInitial = BouclesFavorites.nomParDefaut(parcours, s.nomSeance),
+                distanceMetres = parcours.distanceTotaleMetres,
+                onConfirmer = { nom ->
+                    val favorite = BouclesFavorites.depuisSortie(s, nom = nom, creeLeEpochMs = System.currentTimeMillis())
+                    aEnregistrerBoucle = null
+                    if (favorite != null) {
+                        scope.launch {
+                            depot.enregistrerBoucleFavorite(favorite)
+                            snackbar.showSnackbar("Boucle enregistrée hors-ligne.")
+                        }
+                    }
+                },
+                onFermer = { aEnregistrerBoucle = null },
+            )
+        } else {
+            aEnregistrerBoucle = null
         }
     }
 
@@ -150,6 +197,8 @@ private fun LigneJournal(
     sortie: Sortie,
     ouverte: Boolean,
     onBasculer: () -> Unit,
+    onEnregistrerBoucle: () -> Unit,
+    onExporterGpx: () -> Unit,
     onSupprimer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -240,6 +289,8 @@ private fun LigneJournal(
                     sortie = sortie,
                     vitesseMoy = vitesseMoy,
                     allureMoy = allureMoy,
+                    onEnregistrerBoucle = onEnregistrerBoucle,
+                    onExporterGpx = onExporterGpx,
                     onSupprimer = onSupprimer,
                 )
             }

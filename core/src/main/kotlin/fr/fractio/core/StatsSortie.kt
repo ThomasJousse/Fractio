@@ -38,6 +38,7 @@ data class StatsSortie(
     val trace: List<PointGps> = emptyList(),
     val avecGuidageGps: Boolean = false,
     val recalculsGps: Int = 0,
+    val parcoursGuide: ParcoursBoucle? = null,
 )
 
 /** Calculs et formatages dérivés pour afficher les stats d'une sortie (y compris anciennes sorties sans StatsSortie). */
@@ -314,7 +315,12 @@ class AccumulateurStatsSortie(
         }
     }
 
-    fun construire(dureeCourueSecondes: Int, terminee: Boolean, distanceFinaleMetres: Int? = null): StatsSortie {
+    fun construire(
+        dureeCourueSecondes: Int,
+        terminee: Boolean,
+        distanceFinaleMetres: Int? = null,
+        parcoursGuide: ParcoursBoucle? = null,
+    ): StatsSortie {
         val dureeEffective = if (terminee) programme.dureeSeanceSecondes else dureeCourueSecondes.coerceIn(0, programme.dureeSeanceSecondes)
 
         // Temps effectivement couru dans chaque allure d'après le programme
@@ -361,6 +367,7 @@ class AccumulateurStatsSortie(
             trace = simplifierTrace(pointsTrace, MAX_POINTS_TRACE),
             avecGuidageGps = avecGuidageGps,
             recalculsGps = recalculsGps,
+            parcoursGuide = parcoursGuide,
         )
     }
 

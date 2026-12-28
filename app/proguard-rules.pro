@@ -27,6 +27,7 @@
 -keep class fr.fractio.core.DirectionVirage { *; }
 -keep class fr.fractio.core.InstructionGps { *; }
 -keep class fr.fractio.core.ParcoursBoucle { *; }
+-keep class fr.fractio.core.BoucleFavorite { *; }
 -keep class fr.fractio.core.StatsSortie { *; }
 -keep class fr.fractio.core.StatAllure { *; }
 -keep class fr.fractio.core.PassageKm { *; }

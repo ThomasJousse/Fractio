@@ -7,8 +7,10 @@ import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
+import fr.fractio.core.BoucleFavorite
 import fr.fractio.core.Catalogue
 import fr.fractio.core.FichierSauvegarde
+import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.ResultatImport
 import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
@@ -30,10 +32,11 @@ class Depot(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val base = Room.databaseBuilder(context, BaseFractio::class.java, "fractio.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
         .build()
     private val seanceDao = base.seances()
     private val sortieDao = base.sorties()
+    private val boucleDao = base.bouclesFavorites()
     private val prefsTemporaires = context.getSharedPreferences(PREFS_TEMPORAIRES, Context.MODE_PRIVATE)
     private val temporaires = ConcurrentHashMap<String, Seance>()
 
@@ -67,6 +70,10 @@ class Depot(
 
     val journal: SharedFlow<List<Sortie>> = sortieDao.toutes()
         .map { liste -> liste.map { it.versSortie() } }
+        .shareIn(scope, SharingStarted.WhileSubscribed(30_000), replay = 1)
+
+    val bouclesFavorites: SharedFlow<List<BoucleFavorite>> = boucleDao.toutes()
+        .map { liste -> liste.mapNotNull { it.versBoucleFavorite() } }
         .shareIn(scope, SharingStarted.WhileSubscribed(30_000), replay = 1)
 
     fun suivreSeance(id: String): Flow<Seance?> = seanceDao.suivre(id).map { it?.versSeance() }
@@ -107,6 +114,10 @@ class Depot(
 
     suspend fun supprimerSortie(id: String) = sortieDao.supprimer(id)
 
+    suspend fun enregistrerBoucleFavorite(boucle: BoucleFavorite) = boucleDao.enregistrer(boucle.versEntite())
+
+    suspend fun supprimerBoucleFavorite(id: String) = boucleDao.supprimer(id)
+
     suspend fun exporter(reglages: Reglages? = null): String = Sauvegarde.ecrire(
         FichierSauvegarde(
             exporteLeEpochMs = System.currentTimeMillis(),
@@ -117,6 +128,7 @@ class Depot(
             profilVitesses = reglages?.profilVitesses?.value,
             domicile = reglages?.domicile?.value,
             calibrationAuto = reglages?.calibrationAuto?.value,
+            bouclesFavorites = boucleDao.liste().mapNotNull { it.versBoucleFavorite() },
         ),
     )
 
@@ -130,9 +142,11 @@ class Depot(
                 fichier,
                 seancesCocheesExistantes = reglages?.seancesCochees?.value ?: emptySet(),
                 seancesDecocheesExistantes = reglages?.seancesDecochees?.value ?: emptySet(),
+                bouclesFavoritesExistantes = boucleDao.liste().mapNotNull { it.versBoucleFavorite() },
             )
             fusion.seancesAEnregistrer.forEach { enregistrer(it) }
             fusion.sortiesAjoutees.forEach { ajouterSortie(it) }
+            fusion.bouclesFavoritesAjoutees.forEach { enregistrerBoucleFavorite(it) }
             fusion
         }
         reglages?.appliquerProgressionProgramme(resultat.seancesCochees, resultat.seancesDecochees)
@@ -188,6 +202,22 @@ class Depot(
         seanceOriginaleId = seanceOriginaleId,
     )
 
+    private fun BoucleFavoriteEntite.versBoucleFavorite(): BoucleFavorite? = try {
+        val parcours = Sauvegarde.jsonCompact.decodeFromString(ParcoursBoucle.serializer(), parcoursJson)
+        BoucleFavorite(id = id, nom = nom, creeLeEpochMs = creeLeEpochMs, parcours = parcours)
+    } catch (e: Exception) {
+        Log.w(TAG, "Boucle favorite illisible ($id)", e)
+        null
+    }
+
+    private fun BoucleFavorite.versEntite() = BoucleFavoriteEntite(
+        id = id,
+        nom = nom,
+        creeLeEpochMs = creeLeEpochMs,
+        distanceMetres = parcours.distanceTotaleMetres,
+        parcoursJson = Sauvegarde.jsonCompact.encodeToString(ParcoursBoucle.serializer(), parcours),
+    )
+
     companion object {
         private const val TAG = "FractioDepot"
         private const val PREFS_TEMPORAIRES = "seances_temporaires"
@@ -209,6 +239,23 @@ class Depot(
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sorties ADD COLUMN seanceId TEXT")
                 db.execSQL("ALTER TABLE sorties ADD COLUMN seanceOriginaleId TEXT")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `boucles_favorites` (
+                        `id` TEXT NOT NULL,
+                        `nom` TEXT NOT NULL,
+                        `creeLeEpochMs` INTEGER NOT NULL,
+                        `distanceMetres` INTEGER NOT NULL,
+                        `parcoursJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
             }
         }
     }

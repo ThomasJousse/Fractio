@@ -38,6 +38,7 @@ data class FichierSauvegarde(
     val profilVitesses: ProfilVitesses? = null,
     val domicile: PointGps? = null,
     val calibrationAuto: Boolean? = null,
+    val bouclesFavorites: List<BoucleFavorite> = emptyList(),
 ) {
     companion object {
         const val FORMAT = "fractio"
@@ -84,6 +85,7 @@ object Sauvegarde {
         importe: FichierSauvegarde,
         seancesCocheesExistantes: Set<String> = emptySet(),
         seancesDecocheesExistantes: Set<String> = emptySet(),
+        bouclesFavoritesExistantes: List<BoucleFavorite> = emptyList(),
     ): ResultatImport {
         val parNom = seancesExistantes.associateBy { cleNom(it.nom) }
         val idsPris = seancesExistantes.map { it.id }.toMutableSet()
@@ -112,6 +114,18 @@ object Sauvegarde {
             clesJournal += cle
             sortiesAjoutees += sortie
         }
+        val idsBoucles = bouclesFavoritesExistantes.map { it.id }.toMutableSet()
+        val clesBoucles = bouclesFavoritesExistantes
+            .map { cleNom(it.nom) to it.parcours.distanceTotaleMetres }
+            .toMutableSet()
+        val bouclesAjoutees = mutableListOf<BoucleFavorite>()
+        for (boucle in importe.bouclesFavorites) {
+            val cle = cleNom(boucle.nom) to boucle.parcours.distanceTotaleMetres
+            if (boucle.id in idsBoucles || cle in clesBoucles || boucle.parcours.points.size < 2) continue
+            idsBoucles += boucle.id
+            clesBoucles += cle
+            bouclesAjoutees += boucle
+        }
         val cochees = seancesCocheesExistantes + importe.seancesCochees
         val decochees = (seancesDecocheesExistantes + importe.seancesDecochees) - cochees
         return ResultatImport(
@@ -123,6 +137,7 @@ object Sauvegarde {
             profilVitesses = importe.profilVitesses,
             domicile = importe.domicile,
             calibrationAuto = importe.calibrationAuto,
+            bouclesFavoritesAjoutees = bouclesAjoutees,
         )
     }
 
@@ -138,6 +153,7 @@ data class ResultatImport(
     val profilVitesses: ProfilVitesses? = null,
     val domicile: PointGps? = null,
     val calibrationAuto: Boolean? = null,
+    val bouclesFavoritesAjoutees: List<BoucleFavorite> = emptyList(),
 ) {
     val seancesAjoutees: Int get() = seancesAEnregistrer.size - seancesRemplacees
 }

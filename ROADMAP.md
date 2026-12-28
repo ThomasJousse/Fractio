@@ -32,8 +32,8 @@
 - [x] Permettre dans `EcranDepartBoucle.kt` de choisir un cap (N / E / S / O), d'inverser le sens (horaire / antihoraire) et d'ajuster la distance cible (± 500 m)
 
 ## Lot 8 — Boucles favorites hors-ligne et export GPX
-- [ ] Permettre d'enregistrer une boucle réussie (depuis l'écran de départ ou depuis le journal) pour pouvoir la rejouer sans réseau
-- [ ] Ajouter un bouton « Exporter en GPX » dans la carte dépliée du journal via le partage Android standard
+- [x] Permettre d'enregistrer une boucle réussie (depuis l'écran de départ ou depuis le journal) pour pouvoir la rejouer sans réseau
+- [x] Ajouter un bouton « Exporter en GPX » dans la carte dépliée du journal via le partage Android standard
 
 ## Lot 9 — Ressenti de sortie (RPE 1–5), note courte et adaptation de charge
 - [ ] Ajouter la saisie d'un ressenti (RPE 1–5) et d'une note courte en fin de sortie ou dans le journal

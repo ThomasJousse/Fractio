@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -32,6 +34,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +44,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import fr.fractio.appli
+import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.Duree
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
@@ -77,6 +85,15 @@ fun EcranDepartBoucle(
         DepartBoucleViewModel(appli, seanceId)
     }
     val etat by vm.etat.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    var afficherFavoris by remember { mutableStateOf(false) }
+    var afficherEnregistrer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(etat.messageInfo) {
+        val msg = etat.messageInfo ?: return@LaunchedEffect
+        snackbar.showSnackbar(msg)
+        vm.effacerMessageInfo()
+    }
 
     if (etat.chargee && etat.seance == null) {
         LaunchedEffect(seanceId) { onRetour() }
@@ -91,6 +108,7 @@ fun EcranDepartBoucle(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -132,8 +150,17 @@ fun EcranDepartBoucle(
                         ),
                     )
                 },
+                onOuvrirFavoris = { afficherFavoris = true },
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
+
+            if (etat.bouclesFavorites.isNotEmpty()) {
+                BarreBouclesFavorites(
+                    nombre = etat.bouclesFavorites.size,
+                    boucleActive = etat.boucleFavoriteActive,
+                    onOuvrirListe = { afficherFavoris = true },
+                )
+            }
 
             if (etat.permissionGps || etat.domicile != null) {
                 PanneauPilotageBoucle(
@@ -147,6 +174,8 @@ fun EcranDepartBoucle(
             BandeauResultatBoucle(
                 etat = etat,
                 onAutreBoucle = { vm.calculerBoucle(nouveauCap = true) },
+                onEnregistrerBoucle = { afficherEnregistrer = true },
+                onOuvrirFavoris = { afficherFavoris = true },
             )
 
             Button(
@@ -168,12 +197,37 @@ fun EcranDepartBoucle(
             }
         }
     }
+
+    if (afficherEnregistrer) {
+        etat.parcours?.let { parcours ->
+            DialogueEnregistrerBoucle(
+                nomInitial = BouclesFavorites.nomParDefaut(parcours, etat.seance?.nom),
+                distanceMetres = parcours.distanceTotaleMetres,
+                onConfirmer = { nom ->
+                    vm.enregistrerBoucleCourante(nom)
+                    afficherEnregistrer = false
+                },
+                onFermer = { afficherEnregistrer = false },
+            )
+        }
+    }
+
+    if (afficherFavoris) {
+        DialogueChoisirBoucleFavorite(
+            boucles = etat.bouclesFavorites,
+            activeId = etat.boucleFavoriteActiveId,
+            onSelectionner = vm::selectionnerBoucleFavorite,
+            onSupprimer = { vm.supprimerBoucleFavorite(it.id) },
+            onFermer = { afficherFavoris = false },
+        )
+    }
 }
 
 @Composable
 private fun ZoneCarteDepart(
     etat: EtatDepartBoucle,
     onDemanderGps: () -> Unit,
+    onOuvrirFavoris: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -183,7 +237,7 @@ private fun ZoneCarteDepart(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Box(Modifier.fillMaxSize().clip(MaterialTheme.shapes.large)) {
-            if (!etat.permissionGps && etat.domicile == null) {
+            if (!etat.permissionGps && etat.domicile == null && etat.parcours == null) {
                 Column(
                     Modifier.fillMaxSize().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -210,10 +264,29 @@ private fun ZoneCarteDepart(
                     )
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = onDemanderGps) { Text("Autoriser le GPS") }
+                    if (etat.bouclesFavorites.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = onOuvrirFavoris) {
+                            Text("Utiliser une boucle hors-ligne")
+                        }
+                    }
                 }
             } else {
                 CarteBoucle(parcours = etat.parcours, position = etat.depart, modifier = Modifier.fillMaxSize())
-                if (etat.utiliseDomicile) {
+                if (etat.boucleFavoriteActive != null) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Washi.sakuraPale.copy(alpha = 0.94f),
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                    ) {
+                        Text(
+                            "Hors-ligne : ${etat.boucleFavoriteActive!!.nom}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Washi.ume,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                } else if (etat.utiliseDomicile) {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Washi.papierClair.copy(alpha = 0.92f),
@@ -252,16 +325,19 @@ private fun ZoneCarteDepart(
 private fun BandeauResultatBoucle(
     etat: EtatDepartBoucle,
     onAutreBoucle: () -> Unit,
+    onEnregistrerBoucle: () -> Unit,
+    onOuvrirFavoris: () -> Unit,
 ) {
     val parcours = etat.parcours
     if (parcours != null) {
+        val estFavorite = etat.boucleFavoriteActive != null
         Surface(
             Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
             color = Washi.matchaPale,
         ) {
             Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -271,9 +347,23 @@ private fun BandeauResultatBoucle(
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        "${parcours.instructions.size} repères · guidage vocal avec noms de rues",
+                        if (estFavorite) {
+                            "Enregistrée hors-ligne · ${parcours.instructions.size} repères"
+                        } else {
+                            "${parcours.instructions.size} repères · guidage vocal avec noms de rues"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = Washi.sumiDoux,
+                    )
+                }
+                IconButton(
+                    enabled = etat.chargement == null && !estFavorite,
+                    onClick = onEnregistrerBoucle,
+                ) {
+                    Icon(
+                        imageVector = if (estFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = if (estFavorite) "Boucle déjà enregistrée" else "Enregistrer cette boucle",
+                        tint = if (estFavorite) Washi.ume else Washi.sumi,
                     )
                 }
                 OutlinedButton(
@@ -282,7 +372,7 @@ private fun BandeauResultatBoucle(
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Autre boucle")
+                    Text("Autre")
                 }
             }
         }
@@ -293,17 +383,24 @@ private fun BandeauResultatBoucle(
                 shape = MaterialTheme.shapes.medium,
                 color = Washi.sangoPale,
             ) {
-                Row(
+                Column(
                     Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         msg,
                         style = MaterialTheme.typography.bodySmall,
                         color = Washi.sumi,
-                        modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onAutreBoucle) { Text("Réessayer") }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        if (etat.bouclesFavorites.isNotEmpty()) {
+                            TextButton(onClick = onOuvrirFavoris) { Text("Boucles hors-ligne") }
+                        }
+                        TextButton(onClick = onAutreBoucle) { Text("Réessayer") }
+                    }
                 }
             }
         }

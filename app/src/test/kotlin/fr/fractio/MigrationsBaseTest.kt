@@ -7,6 +7,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.donnees.BaseFractio
+import fr.fractio.donnees.BoucleFavoriteEntite
 import fr.fractio.donnees.Depot
 import fr.fractio.donnees.SortieEntite
 import kotlinx.coroutines.runBlocking
@@ -18,7 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** Vérifie que les migrations Room v1 → v2 → v3 → v4 préservent les données existantes et le schéma attendu. */
+/** Vérifie que les migrations Room v1 → v2 → v3 → v4 → v5 préservent les données existantes et le schéma attendu. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class MigrationsBaseTest {
@@ -171,9 +172,39 @@ class MigrationsBaseTest {
         }
     }
 
+    @Test
+    fun `migration 4 vers 5 preserve seances et sorties et ajoute boucles_favorites`() = runBlocking {
+        val nomBase = "test_migration_4_5.db"
+        context.deleteDatabase(nomBase)
+
+        creerBaseVersion4(nomBase)
+
+        val base = ouvrirBaseMigree(nomBase)
+        try {
+            val sorties = base.sorties().liste()
+            assertEquals(1, sorties.size)
+            assertEquals("o-v4-existante", sorties.single().id)
+            assertEquals("cat-plan-objectif-30-s1-1", sorties.single().seanceOriginaleId)
+            assertTrue(base.bouclesFavorites().liste().isEmpty())
+
+            val boucle = BoucleFavoriteEntite(
+                id = "bf-1",
+                nom = "Tour du lac",
+                creeLeEpochMs = 1_766_000_000_000L,
+                distanceMetres = 5200,
+                parcoursJson = """{"depart":{"lat":48.8566,"lon":2.3522},"points":[{"lat":48.8566,"lon":2.3522},{"lat":48.86,"lon":2.36}],"instructions":[],"distanceTotaleMetres":5200,"source":"OpenStreetMap"}""",
+            )
+            base.bouclesFavorites().enregistrer(boucle)
+            assertEquals(boucle, base.bouclesFavorites().parId("bf-1"))
+        } finally {
+            base.close()
+            context.deleteDatabase(nomBase)
+        }
+    }
+
     private fun ouvrirBaseMigree(nomBase: String): BaseFractio =
         Room.databaseBuilder(context, BaseFractio::class.java, nomBase)
-            .addMigrations(Depot.MIGRATION_1_2, Depot.MIGRATION_2_3, Depot.MIGRATION_3_4)
+            .addMigrations(Depot.MIGRATION_1_2, Depot.MIGRATION_2_3, Depot.MIGRATION_3_4, Depot.MIGRATION_4_5)
             .allowMainThreadQueries()
             .build()
 
@@ -308,6 +339,60 @@ class MigrationsBaseTest {
                         1800,
                         5100,
                         """{"dureePrevueSecondes":1800,"etapesTerminees":2,"etapesTotales":2}""",
+                    ),
+                )
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+        helper.close()
+    }
+
+    private fun creerBaseVersion4(nomBase: String) {
+        val helper = object : SQLiteOpenHelper(context, nomBase, null, 4) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `seances` (
+                        `id` TEXT NOT NULL,
+                        `nom` TEXT NOT NULL,
+                        `contenu` TEXT NOT NULL,
+                        `ordre` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sorties` (
+                        `id` TEXT NOT NULL,
+                        `debutEpochMs` INTEGER NOT NULL,
+                        `nomSeance` TEXT NOT NULL,
+                        `terminee` INTEGER NOT NULL,
+                        `etapeAtteinte` TEXT,
+                        `dureeSecondes` INTEGER NOT NULL,
+                        `distanceMetres` INTEGER,
+                        `statsJson` TEXT,
+                        `seanceId` TEXT,
+                        `seanceOriginaleId` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres, statsJson, seanceId, seanceOriginaleId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(
+                        "o-v4-existante",
+                        1_700_000_700_000L,
+                        "Séance 2",
+                        1,
+                        null,
+                        1800,
+                        4800,
+                        null,
+                        "adapt-cat-plan-objectif-30-s1-1-115",
+                        "cat-plan-objectif-30-s1-1",
                     ),
                 )
             }

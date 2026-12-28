@@ -609,7 +609,7 @@ class SortieService : Service() {
         if (a.avecGuidageGps) {
             appli.reglages.calibrerVitesses(a.calibration.vitessesObservees())
         }
-        val statsSortie = a.stats.construire(dureeSecondes, terminee, distanceMetres)
+        val statsSortie = a.stats.construire(dureeSecondes, terminee, distanceMetres, parcoursGuide = a.parcoursActif)
         val seanceOriginaleId = AnalyseurProgression.idSeanceOriginale(a.seance.id)
         val sortie = Sortie(
             debutEpochMs = a.debutEpochMs,

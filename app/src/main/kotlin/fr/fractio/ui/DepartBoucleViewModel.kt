@@ -1,9 +1,12 @@
 package fr.fractio.ui
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import fr.fractio.FractioAppli
+import fr.fractio.core.BoucleFavorite
+import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.CapCardinal
 import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
@@ -49,7 +52,13 @@ data class EtatDepartBoucle(
     val parcours: ParcoursBoucle? = null,
     val chargement: String? = null,
     val erreur: String? = null,
+    val bouclesFavorites: List<BoucleFavorite> = emptyList(),
+    val boucleFavoriteActiveId: String? = null,
+    val messageInfo: String? = null,
 ) {
+    val boucleFavoriteActive: BoucleFavorite?
+        get() = bouclesFavorites.firstOrNull { it.id == boucleFavoriteActiveId }
+
     val distanceCibleMetres: Double
         get() = (distanceBaseMetres + ajustementDistanceMetres).coerceIn(
             GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES,
@@ -127,6 +136,72 @@ class DepartBoucleViewModel(
                 _etat.update { it.copy(distanceBaseMetres = distance) }
             }
         }
+        viewModelScope.launch {
+            appli.depot.bouclesFavorites.collect { boucles ->
+                _etat.update { courant ->
+                    val activeValide = courant.boucleFavoriteActiveId?.takeIf { id -> boucles.any { it.id == id } }
+                    courant.copy(bouclesFavorites = boucles, boucleFavoriteActiveId = activeValide)
+                }
+            }
+        }
+    }
+
+    /** Sélectionne une boucle favorite enregistrée, exploitable immédiatement sans réseau. */
+    fun selectionnerBoucleFavorite(boucle: BoucleFavorite) {
+        jobCalcul?.cancel()
+        requeteId++
+        _etat.update {
+            it.copy(
+                depart = boucle.parcours.depart,
+                utiliseDomicile = false,
+                parcours = boucle.parcours,
+                boucleFavoriteActiveId = boucle.id,
+                chargement = null,
+                erreur = null,
+            )
+        }
+    }
+
+    /** Enregistre le parcours actuellement affiché dans les boucles favorites hors-ligne. */
+    fun enregistrerBoucleCourante(nom: String) {
+        val parcours = _etat.value.parcours ?: return
+        val boucle = BouclesFavorites.depuisParcours(parcours, nom, System.currentTimeMillis())
+        viewModelScope.launch {
+            try {
+                appli.depot.enregistrerBoucleFavorite(boucle)
+                _etat.update {
+                    it.copy(
+                        boucleFavoriteActiveId = boucle.id,
+                        messageInfo = "Boucle enregistrée hors-ligne.",
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Échec de l'enregistrement de la boucle favorite", e)
+                _etat.update { it.copy(messageInfo = "Impossible d'enregistrer cette boucle.") }
+            }
+        }
+    }
+
+    /** Supprime une boucle favorite enregistrée. */
+    fun supprimerBoucleFavorite(id: String) {
+        viewModelScope.launch {
+            try {
+                appli.depot.supprimerBoucleFavorite(id)
+                _etat.update { courant ->
+                    courant.copy(
+                        boucleFavoriteActiveId = if (courant.boucleFavoriteActiveId == id) null else courant.boucleFavoriteActiveId,
+                        messageInfo = "Boucle favorite supprimée.",
+                    )
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Échec de la suppression de la boucle favorite ($id)", e)
+                _etat.update { it.copy(messageInfo = "Impossible de supprimer cette boucle.") }
+            }
+        }
+    }
+
+    fun effacerMessageInfo() {
+        _etat.update { it.copy(messageInfo = null) }
     }
 
     fun mettreAJourPermissionGps(accordee: Boolean) {
@@ -171,7 +246,7 @@ class DepartBoucleViewModel(
         jobCalcul?.cancel()
         val id = ++requeteId
         jobCalcul = viewModelScope.launch {
-            _etat.update { it.copy(erreur = null) }
+            _etat.update { it.copy(erreur = null, boucleFavoriteActiveId = null) }
             val etatDebut = _etat.value
             if (!etatDebut.permissionGps && etatDebut.domicile == null) {
                 _etat.update { it.copy(chargement = null) }
@@ -263,5 +338,9 @@ class DepartBoucleViewModel(
             _etat.update { it.copy(depart = origine, utiliseDomicile = depuisDomicile) }
         }
         return origine
+    }
+
+    companion object {
+        private const val TAG = "FractioDepartBoucle"
     }
 }
