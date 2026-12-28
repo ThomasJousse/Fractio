@@ -68,7 +68,7 @@ interface SortieDao {
     suspend fun supprimer(id: String)
 }
 
-@Database(entities = [SeanceEntite::class, SortieEntite::class], version = 3, exportSchema = false)
+@Database(entities = [SeanceEntite::class, SortieEntite::class], version = 3, exportSchema = true)
 abstract class BaseFractio : RoomDatabase() {
     abstract fun seances(): SeanceDao
     abstract fun sorties(): SortieDao

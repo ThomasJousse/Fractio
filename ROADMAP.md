@@ -1,9 +1,9 @@
 # Roadmap
 
 ## Lot 1 — Sécuriser le build release, la CI et les migrations Room
-- [ ] Compléter les règles R8 / ProGuard (`proguard-rules.pro`) en ajoutant `StatsSortie`, `StatAllure` et `PassageKm` dans `-keep class fr.fractio.core.*`
-- [ ] Ajouter `:app:lintRelease` dans le workflow GitHub Actions (`apk.yml`)
-- [ ] Activer `exportSchema = true` dans `BaseDeDonnees.kt` et ajouter un test Robolectric couvrant les migrations Room `MIGRATION_1_2` et `MIGRATION_2_3`
+- [x] Compléter les règles R8 / ProGuard (`proguard-rules.pro`) en ajoutant `StatsSortie`, `StatAllure` et `PassageKm` dans `-keep class fr.fractio.core.*`
+- [x] Ajouter `:app:lintRelease` dans le workflow GitHub Actions (`apk.yml`)
+- [x] Activer `exportSchema = true` dans `BaseDeDonnees.kt` et ajouter un test Robolectric couvrant les migrations Room `MIGRATION_1_2` et `MIGRATION_2_3`
 
 ## Lot 2 — Fiabiliser le suivi en direct (GPS, carte et recalcul de boucle)
 - [ ] Ignorer l'accumulation GPS pendant le compte à rebours de 10 s et unifier la source de distance (`SortieService.kt`, `StatsSortie.kt`) afin de corriger la distance totale et les splits

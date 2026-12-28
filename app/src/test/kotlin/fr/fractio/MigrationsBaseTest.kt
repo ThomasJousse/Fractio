@@ -1,0 +1,225 @@
+package fr.fractio
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import fr.fractio.donnees.BaseFractio
+import fr.fractio.donnees.Depot
+import fr.fractio.donnees.SortieEntite
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+/** Vérifie que les migrations Room v1 → v2 → v3 préservent les données existantes et le schéma attendu. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class MigrationsBaseTest {
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun `migration 1 vers 3 preserve seances et sorties existantes`() = runBlocking {
+        val nomBase = "test_migration_1_3.db"
+        context.deleteDatabase(nomBase)
+
+        creerBaseVersion1(nomBase)
+
+        val base = ouvrirBaseMigree(nomBase)
+        try {
+            val seances = base.seances().liste()
+            assertEquals(1, seances.size)
+            assertEquals("s-1", seances[0].id)
+            assertEquals("Fractionné 30/30", seances[0].nom)
+            assertEquals("""{"id":"s-1","nom":"Fractionné 30/30"}""", seances[0].contenu)
+            assertEquals(1_700_000_000_000L, seances[0].ordre)
+
+            val sorties = base.sorties().liste()
+            assertEquals(2, sorties.size)
+
+            val terminee = sorties.first { it.id == "o-1" }
+            assertEquals(1_700_000_200_000L, terminee.debutEpochMs)
+            assertEquals("Fractionné 30/30", terminee.nomSeance)
+            assertTrue(terminee.terminee)
+            assertNull(terminee.etapeAtteinte)
+            assertEquals(1200, terminee.dureeSecondes)
+            assertNull(terminee.distanceMetres)
+            assertNull(terminee.statsJson)
+
+            val arretee = sorties.first { it.id == "o-2" }
+            assertEquals(1_700_000_100_000L, arretee.debutEpochMs)
+            assertEquals("Footing doux", arretee.nomSeance)
+            assertFalse(arretee.terminee)
+            assertEquals("Corps · étape 2 sur 4", arretee.etapeAtteinte)
+            assertEquals(420, arretee.dureeSecondes)
+            assertNull(arretee.distanceMetres)
+            assertNull(arretee.statsJson)
+
+            // Vérifie que les nouvelles colonnes v2 et v3 sont utilisables après migration
+            val nouvelleSortie = SortieEntite(
+                id = "o-3",
+                debutEpochMs = 1_700_000_300_000L,
+                nomSeance = "Sortie longue",
+                terminee = true,
+                etapeAtteinte = null,
+                dureeSecondes = 2400,
+                distanceMetres = 6500,
+                statsJson = """{"dureePrevueSecondes":2400,"etapesTerminees":3,"etapesTotales":3}""",
+            )
+            base.sorties().enregistrer(nouvelleSortie)
+
+            val apresAjout = base.sorties().liste()
+            assertEquals(3, apresAjout.size)
+            assertEquals(nouvelleSortie, apresAjout.first { it.id == "o-3" })
+        } finally {
+            base.close()
+            context.deleteDatabase(nomBase)
+        }
+    }
+
+    @Test
+    fun `migration 2 vers 3 preserve distanceMetres et ajoute statsJson`() = runBlocking {
+        val nomBase = "test_migration_2_3.db"
+        context.deleteDatabase(nomBase)
+
+        creerBaseVersion2(nomBase)
+
+        val base = ouvrirBaseMigree(nomBase)
+        try {
+            val sorties = base.sorties().liste()
+            assertEquals(2, sorties.size)
+
+            val avecDistance = sorties.first { it.id == "o-v2-gps" }
+            assertEquals(5240, avecDistance.distanceMetres)
+            assertNull(avecDistance.statsJson)
+            assertTrue(avecDistance.terminee)
+
+            val sansDistance = sorties.first { it.id == "o-v2-chrono" }
+            assertNull(sansDistance.distanceMetres)
+            assertNull(sansDistance.statsJson)
+            assertFalse(sansDistance.terminee)
+            assertEquals("Échauffement · étape 1 sur 2", sansDistance.etapeAtteinte)
+
+            val avecStats = SortieEntite(
+                id = "o-v3",
+                debutEpochMs = 1_700_000_500_000L,
+                nomSeance = "Boucle 5 km",
+                terminee = true,
+                etapeAtteinte = null,
+                dureeSecondes = 1800,
+                distanceMetres = 5020,
+                statsJson = """{"dureePrevueSecondes":1800,"etapesTerminees":2,"etapesTotales":2}""",
+            )
+            base.sorties().enregistrer(avecStats)
+
+            assertEquals(avecStats, base.sorties().liste().first { it.id == "o-v3" })
+        } finally {
+            base.close()
+            context.deleteDatabase(nomBase)
+        }
+    }
+
+    private fun ouvrirBaseMigree(nomBase: String): BaseFractio =
+        Room.databaseBuilder(context, BaseFractio::class.java, nomBase)
+            .addMigrations(Depot.MIGRATION_1_2, Depot.MIGRATION_2_3)
+            .allowMainThreadQueries()
+            .build()
+
+    private fun creerBaseVersion1(nomBase: String) {
+        val helper = object : SQLiteOpenHelper(context, nomBase, null, 1) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `seances` (
+                        `id` TEXT NOT NULL,
+                        `nom` TEXT NOT NULL,
+                        `contenu` TEXT NOT NULL,
+                        `ordre` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sorties` (
+                        `id` TEXT NOT NULL,
+                        `debutEpochMs` INTEGER NOT NULL,
+                        `nomSeance` TEXT NOT NULL,
+                        `terminee` INTEGER NOT NULL,
+                        `etapeAtteinte` TEXT,
+                        `dureeSecondes` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "INSERT INTO seances (id, nom, contenu, ordre) VALUES (?, ?, ?, ?)",
+                    arrayOf<Any?>("s-1", "Fractionné 30/30", """{"id":"s-1","nom":"Fractionné 30/30"}""", 1_700_000_000_000L),
+                )
+                db.execSQL(
+                    "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes) VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>("o-1", 1_700_000_200_000L, "Fractionné 30/30", 1, null, 1200),
+                )
+                db.execSQL(
+                    "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes) VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>("o-2", 1_700_000_100_000L, "Footing doux", 0, "Corps · étape 2 sur 4", 420),
+                )
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+        helper.close()
+    }
+
+    private fun creerBaseVersion2(nomBase: String) {
+        val helper = object : SQLiteOpenHelper(context, nomBase, null, 2) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `seances` (
+                        `id` TEXT NOT NULL,
+                        `nom` TEXT NOT NULL,
+                        `contenu` TEXT NOT NULL,
+                        `ordre` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sorties` (
+                        `id` TEXT NOT NULL,
+                        `debutEpochMs` INTEGER NOT NULL,
+                        `nomSeance` TEXT NOT NULL,
+                        `terminee` INTEGER NOT NULL,
+                        `etapeAtteinte` TEXT,
+                        `dureeSecondes` INTEGER NOT NULL,
+                        `distanceMetres` INTEGER,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>("o-v2-gps", 1_700_000_400_000L, "Sortie GPS", 1, null, 1900, 5240),
+                )
+                db.execSQL(
+                    "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>("o-v2-chrono", 1_700_000_350_000L, "Sortie chrono", 0, "Échauffement · étape 1 sur 2", 300, null),
+                )
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+        helper.close()
+    }
+}
