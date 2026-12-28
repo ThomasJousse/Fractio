@@ -1,10 +1,10 @@
 # Roadmap
 
 ## Lot 1 — Guidage vocal plus clair dans les ronds-points
-- [ ] Enrichir le modèle d'instruction GPS (`:core`) et le parsing Valhalla/OSRM/OpenRouteService (`:app`) pour conserver la direction globale de sortie, le numéro de sortie et le nom de la rue de sortie des ronds-points (y compris `roundabout turn` et les étapes de sortie)
-- [ ] Nettoyer et fusionner les annonces faibles rapprochées (« légèrement à gauche / à droite » parasites dans les ronds-points et courbes) à partir de la géométrie réelle du tracé dans `:core`
-- [ ] Reformuler les annonces vocales de rond-point dans `AnnoncesGps` (direction globale + sortie + nom de rue) et vérifier la cohérence sur le bandeau de direction
-- [ ] Ajouter les tests unitaires (`:core` et `:app`) couvrant les ronds-points Valhalla/OSRM/ORS et la suppression des annonces parasites
+- [x] Enrichir le modèle d'instruction GPS (`:core`) et le parsing Valhalla/OSRM/OpenRouteService (`:app`) pour conserver la direction globale de sortie, le numéro de sortie et le nom de la rue de sortie des ronds-points (y compris `roundabout turn` et les étapes de sortie)
+- [x] Nettoyer et fusionner les annonces faibles rapprochées (« légèrement à gauche / à droite » parasites dans les ronds-points et courbes) à partir de la géométrie réelle du tracé dans `:core`
+- [x] Reformuler les annonces vocales de rond-point dans `AnnoncesGps` (direction globale + sortie + nom de rue) et vérifier la cohérence sur le bandeau de direction
+- [x] Ajouter les tests unitaires (`:core` et `:app`) couvrant les ronds-points Valhalla/OSRM/ORS et la suppression des annonces parasites
 
 ## Lot 2 — Fin de sortie anticipée validée et envoyée vers Santé Connect
 - [ ] Ajouter la fin de sortie anticipée validée dans `SortieService` et `SortieExecution` en conservant la durée réelle écoulée, la distance GPS réelle, `terminee = true` et l'envoi automatique vers Santé Connect (Decathlon Coach)

@@ -2,18 +2,25 @@ package fr.fractio.gps
 
 import fr.fractio.core.DirectionVirage
 import fr.fractio.core.GeometrieGps
+import fr.fractio.core.InstructionBruteGps
 import fr.fractio.core.InstructionGps
+import fr.fractio.core.NettoyageInstructionsGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.double
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.math.abs
 
 private val jsonRouteur = Json { ignoreUnknownKeys = true }
+
+private const val VALHALLA_ROND_POINT_ENTREE = 26
+private const val VALHALLA_ROND_POINT_SORTIE = 27
+private const val ORS_ROND_POINT_SORTIE = 8
 
 internal fun parserReponseValhalla(corps: String, departDefaut: PointGps): ParcoursBoucle {
     val racine = jsonRouteur.parseToJsonElement(corps).jsonObject
@@ -21,7 +28,7 @@ internal fun parserReponseValhalla(corps: String, departDefaut: PointGps): Parco
     val legs = trip["legs"]?.jsonArray ?: throw RouteurBoucle.Erreur("Aucun tronçon Valhalla.")
 
     val tousPoints = mutableListOf<PointGps>()
-    val instructions = mutableListOf<InstructionGps>()
+    val instructions = mutableListOf<InstructionBruteGps>()
     var distanceCumulee = 0.0
 
     for (legEl in legs) {
@@ -36,23 +43,40 @@ internal fun parserReponseValhalla(corps: String, departDefaut: PointGps): Parco
         val maneuvers = leg["maneuvers"]?.jsonArray.orEmpty()
         for (mEl in maneuvers) {
             val m = mEl.jsonObject
-            val type = m["type"]?.jsonPrimitive?.int ?: continue
+            val type = m["type"]?.jsonPrimitive?.intOrNull ?: continue
+            val dernierIndex = (ptsLeg.size - 1).coerceAtLeast(0)
+            val shapeIdx = (m["begin_shape_index"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, dernierIndex)
+            val endShapeIdx = (m["end_shape_index"]?.jsonPrimitive?.intOrNull ?: shapeIdx).coerceIn(shapeIdx, dernierIndex)
+            val rue = m["street_names"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.contentOrNull.orEmpty()
+            val distDepuisDepart = distanceCumulee + (cumLeg.getOrNull(shapeIdx) ?: 0.0)
+            val distFin = distanceCumulee + (cumLeg.getOrNull(endShapeIdx) ?: 0.0)
+
+            if (type == VALHALLA_ROND_POINT_SORTIE) {
+                fusionnerSortieRondPoint(instructions, rue, distDepuisDepart)
+                continue
+            }
+
             val dir = directionValhalla(type) ?: continue
             // Ignore les départs/arrivées intermédiaires entre deux waypoints
             if (dir == DirectionVirage.DEPART && instructions.isNotEmpty()) continue
             if (dir == DirectionVirage.ARRIVEE && legEl != legs.last()) continue
-            val shapeIdx = (m["begin_shape_index"]?.jsonPrimitive?.int ?: 0).coerceIn(0, (ptsLeg.size - 1).coerceAtLeast(0))
             val pt = ptsLeg.getOrNull(shapeIdx) ?: departDefaut
-            val rue = m["street_names"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.content.orEmpty()
-            val sortieRp = m["roundabout_exit_count"]?.jsonPrimitive?.int
-            val distDepuisDepart = distanceCumulee + (cumLeg.getOrNull(shapeIdx) ?: 0.0)
+            val sortieRp = if (type == VALHALLA_ROND_POINT_ENTREE) {
+                m["roundabout_exit_count"]?.jsonPrimitive?.intOrNull
+            } else {
+                null
+            }
+            val distSortie = if (dir == DirectionVirage.ROND_POINT) distFin else null
             instructions.add(
-                InstructionGps(
-                    direction = dir,
-                    nomRue = rue,
-                    point = pt,
-                    distanceDepuisDepartMetres = distDepuisDepart,
-                    sortieRondPoint = sortieRp,
+                InstructionBruteGps(
+                    instruction = InstructionGps(
+                        direction = dir,
+                        nomRue = rue,
+                        point = pt,
+                        distanceDepuisDepartMetres = distDepuisDepart,
+                        sortieRondPoint = sortieRp,
+                    ),
+                    distanceSortieMetres = distSortie,
                 ),
             )
         }
@@ -64,7 +88,7 @@ internal fun parserReponseValhalla(corps: String, departDefaut: PointGps): Parco
     return ParcoursBoucle(
         depart = tousPoints.first(),
         points = tousPoints,
-        instructions = filtrerInstructionsRedondantes(instructions),
+        instructions = NettoyageInstructionsGps.nettoyer(instructions, tousPoints),
         distanceTotaleMetres = distTotale,
         source = "OpenStreetMap (Valhalla)",
     )
@@ -78,7 +102,7 @@ internal fun parserReponseOsrm(corps: String, departDefaut: PointGps): ParcoursB
     val points = GeometrieGps.decoderPolyline(geom, precision = 5)
     if (points.size < 2) throw RouteurBoucle.Erreur("Tracé OSRM vide.")
 
-    val instructions = mutableListOf<InstructionGps>()
+    val instructions = mutableListOf<InstructionBruteGps>()
     var distCum = 0.0
     val legs = route["legs"]?.jsonArray.orEmpty()
     for ((legIdx, legEl) in legs.withIndex()) {
@@ -88,6 +112,15 @@ internal fun parserReponseOsrm(corps: String, departDefaut: PointGps): ParcoursB
             val maneuver = step["maneuver"]?.jsonObject ?: continue
             val type = maneuver["type"]?.jsonPrimitive?.content.orEmpty()
             val mod = maneuver["modifier"]?.jsonPrimitive?.content.orEmpty()
+            val rue = step["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val distStep = step["distance"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+
+            if (type == "exit roundabout" || type == "exit rotary") {
+                fusionnerSortieRondPoint(instructions, rue, distCum)
+                distCum += distStep
+                continue
+            }
+
             val dir = directionOsrm(type, mod)
             if (dir != null) {
                 val estDepartIntermediaire = dir == DirectionVirage.DEPART && instructions.isNotEmpty()
@@ -99,19 +132,35 @@ internal fun parserReponseOsrm(corps: String, departDefaut: PointGps): ParcoursB
                     } else {
                         departDefaut
                     }
-                    val rue = step["name"]?.jsonPrimitive?.content.orEmpty()
-                    val sortieRp = maneuver["exit"]?.jsonPrimitive?.int
-                    instructions.add(InstructionGps(dir, rue, pt, distCum, sortieRp))
+                    val estRondPoint = dir == DirectionVirage.ROND_POINT
+                    val sortieRp = if (estRondPoint) maneuver["exit"]?.jsonPrimitive?.intOrNull else null
+                    // Pour « roundabout » / « rotary », modifier décrit l'entrée et non la sortie.
+                    // Pour « roundabout turn », modifier sert de repli si la géométrie ne suffit pas.
+                    val dirRepli = if (type == "roundabout turn") directionDepuisModificateurOsrm(mod) else null
+                    val distSortie = if (estRondPoint) distCum + distStep else null
+                    instructions.add(
+                        InstructionBruteGps(
+                            instruction = InstructionGps(
+                                direction = dir,
+                                nomRue = rue,
+                                point = pt,
+                                distanceDepuisDepartMetres = distCum,
+                                sortieRondPoint = sortieRp,
+                                directionSortieRondPoint = dirRepli,
+                            ),
+                            distanceSortieMetres = distSortie,
+                        ),
+                    )
                 }
             }
-            distCum += step["distance"]?.jsonPrimitive?.double ?: 0.0
+            distCum += distStep
         }
     }
-    val distTotale = (route["distance"]?.jsonPrimitive?.double ?: GeometrieGps.longueurTraceMetres(points)).toInt()
+    val distTotale = (route["distance"]?.jsonPrimitive?.doubleOrNull ?: GeometrieGps.longueurTraceMetres(points)).toInt()
     return ParcoursBoucle(
         depart = points.first(),
         points = points,
-        instructions = filtrerInstructionsRedondantes(instructions),
+        instructions = NettoyageInstructionsGps.nettoyer(instructions, points),
         distanceTotaleMetres = distTotale.coerceAtLeast(1),
         source = "OpenStreetMap (OSRM)",
     )
@@ -126,31 +175,79 @@ internal fun parserReponseOrs(corps: String, departDefaut: PointGps): ParcoursBo
     if (points.size < 2) throw RouteurBoucle.Erreur("Tracé ORS vide.")
 
     val cum = GeometrieGps.distancesCumulees(points)
-    val instructions = mutableListOf<InstructionGps>()
+    val instructions = mutableListOf<InstructionBruteGps>()
     val segments = route["segments"]?.jsonArray.orEmpty()
     for ((segIdx, segEl) in segments.withIndex()) {
         val steps = segEl.jsonObject["steps"]?.jsonArray.orEmpty()
         for (stepEl in steps) {
             val step = stepEl.jsonObject
-            val type = step["type"]?.jsonPrimitive?.int ?: continue
+            val type = step["type"]?.jsonPrimitive?.intOrNull ?: continue
+            val wayPoints = step["way_points"]?.jsonArray
+            val wpDebut = wayPoints?.firstOrNull()?.jsonPrimitive?.intOrNull ?: 0
+            val wpFin = wayPoints?.getOrNull(1)?.jsonPrimitive?.intOrNull ?: wpDebut
+            val idxDebut = wpDebut.coerceIn(0, points.lastIndex)
+            val idxFin = wpFin.coerceIn(idxDebut, points.lastIndex)
+            val rue = step["name"]?.jsonPrimitive?.contentOrNull?.takeUnless { it == "-" }.orEmpty()
+
+            if (type == ORS_ROND_POINT_SORTIE) {
+                fusionnerSortieRondPoint(instructions, rue, cum[idxDebut])
+                continue
+            }
+
             val dir = directionOrs(type) ?: continue
             if (dir == DirectionVirage.DEPART && instructions.isNotEmpty()) continue
             if (dir == DirectionVirage.ARRIVEE && segIdx < segments.lastIndex) continue
-            val wpIdx = step["way_points"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.int ?: 0
-            val idx = wpIdx.coerceIn(0, points.lastIndex)
-            val rue = step["name"]?.jsonPrimitive?.content?.takeUnless { it == "-" }.orEmpty()
-            val sortieRp = step["exit_number"]?.jsonPrimitive?.int
-            instructions.add(InstructionGps(dir, rue, points[idx], cum[idx], sortieRp))
+            val sortieRp = if (dir == DirectionVirage.ROND_POINT) step["exit_number"]?.jsonPrimitive?.intOrNull else null
+            val distSortie = if (dir == DirectionVirage.ROND_POINT) cum[idxFin] else null
+            instructions.add(
+                InstructionBruteGps(
+                    instruction = InstructionGps(
+                        direction = dir,
+                        nomRue = rue,
+                        point = points[idxDebut],
+                        distanceDepuisDepartMetres = cum[idxDebut],
+                        sortieRondPoint = sortieRp,
+                    ),
+                    distanceSortieMetres = distSortie,
+                ),
+            )
         }
     }
-    val distTotale = (route["summary"]?.jsonObject?.get("distance")?.jsonPrimitive?.double
+    val distTotale = (route["summary"]?.jsonObject?.get("distance")?.jsonPrimitive?.doubleOrNull
         ?: cum.lastOrNull() ?: 0.0).toInt()
     return ParcoursBoucle(
         depart = points.first(),
         points = points,
-        instructions = filtrerInstructionsRedondantes(instructions),
+        instructions = NettoyageInstructionsGps.nettoyer(instructions, points),
         distanceTotaleMetres = distTotale.coerceAtLeast(1),
         source = "OpenRouteService",
+    )
+}
+
+/** Rattache le nom de rue et le point de sortie d'une étape « sortie de rond-point » à son entrée. */
+private fun fusionnerSortieRondPoint(
+    instructions: MutableList<InstructionBruteGps>,
+    nomRueSortie: String,
+    distanceSortieMetres: Double,
+) {
+    val indexRondPoint = (instructions.lastIndex downTo 0).firstOrNull { idx ->
+        val dir = instructions[idx].instruction.direction
+        if (dir == DirectionVirage.ROND_POINT) return@firstOrNull true
+        val estFaible = dir == DirectionVirage.LEGER_GAUCHE ||
+            dir == DirectionVirage.LEGER_DROITE ||
+            dir == DirectionVirage.TOUT_DROIT
+        if (!estFaible) return
+        false
+    } ?: return
+    val precedent = instructions[indexRondPoint]
+    val dEntree = precedent.instruction.distanceDepuisDepartMetres
+    val finEstimee = precedent.distanceSortieMetres ?: dEntree
+    val ecartMax = if (finEstimee > dEntree) 30.0 else 250.0
+    if (distanceSortieMetres - finEstimee > ecartMax) return
+    val rueFinale = nomRueSortie.takeIf { it.isNotBlank() } ?: precedent.instruction.nomRue
+    instructions[indexRondPoint] = precedent.copy(
+        instruction = precedent.instruction.copy(nomRue = rueFinale),
+        distanceSortieMetres = distanceSortieMetres.coerceAtLeast(precedent.instruction.distanceDepuisDepartMetres),
     )
 }
 
@@ -165,25 +262,30 @@ private fun directionValhalla(type: Int): DirectionVirage? = when (type) {
     14 -> DirectionVirage.FORT_GAUCHE
     15, 23 -> DirectionVirage.GAUCHE
     16, 19, 21 -> DirectionVirage.LEGER_GAUCHE
-    26 -> DirectionVirage.ROND_POINT
+    VALHALLA_ROND_POINT_ENTREE -> DirectionVirage.ROND_POINT
     else -> null
 }
 
 private fun directionOsrm(type: String, modifier: String): DirectionVirage? = when (type) {
     "depart" -> DirectionVirage.DEPART
     "arrive" -> DirectionVirage.ARRIVEE
-    "roundabout", "rotary" -> DirectionVirage.ROND_POINT
+    "roundabout", "rotary", "roundabout turn" -> DirectionVirage.ROND_POINT
     "turn", "end of road", "fork", "new name", "continue" -> when (modifier) {
-        "right" -> DirectionVirage.DROITE
-        "slight right" -> DirectionVirage.LEGER_DROITE
-        "sharp right" -> DirectionVirage.FORT_DROITE
-        "left" -> DirectionVirage.GAUCHE
-        "slight left" -> DirectionVirage.LEGER_GAUCHE
-        "sharp left" -> DirectionVirage.FORT_GAUCHE
-        "uturn" -> DirectionVirage.DEMI_TOUR
         "straight" -> if (type == "turn") DirectionVirage.TOUT_DROIT else null
-        else -> null
+        else -> directionDepuisModificateurOsrm(modifier)
     }
+    else -> null
+}
+
+private fun directionDepuisModificateurOsrm(modifier: String): DirectionVirage? = when (modifier) {
+    "right" -> DirectionVirage.DROITE
+    "slight right" -> DirectionVirage.LEGER_DROITE
+    "sharp right" -> DirectionVirage.FORT_DROITE
+    "left" -> DirectionVirage.GAUCHE
+    "slight left" -> DirectionVirage.LEGER_GAUCHE
+    "sharp left" -> DirectionVirage.FORT_GAUCHE
+    "uturn" -> DirectionVirage.DEMI_TOUR
+    "straight" -> DirectionVirage.TOUT_DROIT
     else -> null
 }
 
@@ -203,19 +305,3 @@ private fun directionOrs(type: Int): DirectionVirage? = when (type) {
     13 -> DirectionVirage.LEGER_DROITE
     else -> null
 }
-
-/** Supprime les instructions « Tout droit » inutiles qui n'apportent rien au guidage. */
-private fun filtrerInstructionsRedondantes(liste: List<InstructionGps>): List<InstructionGps> =
-    liste.filterIndexed { i, instr ->
-        if (instr.direction == DirectionVirage.TOUT_DROIT && instr.nomRue.isBlank()) return@filterIndexed false
-        if (i > 0) {
-            val prec = liste[i - 1]
-            if (instr.direction == prec.direction &&
-                instr.nomRue == prec.nomRue &&
-                abs(instr.distanceDepuisDepartMetres - prec.distanceDepuisDepartMetres) < 20.0
-            ) {
-                return@filterIndexed false
-            }
-        }
-        true
-    }

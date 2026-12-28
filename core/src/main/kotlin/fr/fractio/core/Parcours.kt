@@ -29,6 +29,7 @@ data class InstructionGps(
     val point: PointGps,
     val distanceDepuisDepartMetres: Double,
     val sortieRondPoint: Int? = null,
+    val directionSortieRondPoint: DirectionVirage? = null,
 )
 
 /** Parcours en boucle calculé avant la sortie (ou recalculé en cours de route). */
@@ -59,10 +60,7 @@ object AnnoncesGps {
             DirectionVirage.GAUCHE -> "À gauche"
             DirectionVirage.FORT_GAUCHE -> "Franchement à gauche"
             DirectionVirage.DEMI_TOUR -> "Faites demi-tour"
-            DirectionVirage.ROND_POINT -> {
-                val sortie = instruction.sortieRondPoint?.let { ordinalSortie(it) }
-                if (sortie != null) "Au rond-point, $sortie sortie" else "Prenez le rond-point"
-            }
+            DirectionVirage.ROND_POINT -> libelleRondPoint(instruction)
             DirectionVirage.ARRIVEE -> "Vous approchez de l'arrivée"
         }
         return if (rue != null && instruction.direction != DirectionVirage.ARRIVEE && instruction.direction != DirectionVirage.DEPART) {
@@ -91,6 +89,29 @@ object AnnoncesGps {
     fun horsParcoursHorsLigne() = "Hors parcours, rejoignez le tracé"
     fun retourSurParcours() = "De retour sur le parcours"
     fun ajustementFinBoucle() = "Fin de parcours ajustée au chrono"
+
+    private fun libelleRondPoint(instruction: InstructionGps): String {
+        val direction = instruction.directionSortieRondPoint?.let { libelleDirectionRondPoint(it) }
+        val sortie = instruction.sortieRondPoint?.takeIf { it > 0 }?.let { "${ordinalSortie(it)} sortie" }
+        val details = listOfNotNull(direction, sortie)
+        return if (details.isEmpty()) {
+            "Prenez le rond-point"
+        } else {
+            "Au rond-point, ${details.joinToString(", ")}"
+        }
+    }
+
+    private fun libelleDirectionRondPoint(direction: DirectionVirage): String? = when (direction) {
+        DirectionVirage.TOUT_DROIT -> "tout droit"
+        DirectionVirage.LEGER_DROITE -> "légèrement à droite"
+        DirectionVirage.DROITE -> "à droite"
+        DirectionVirage.FORT_DROITE -> "franchement à droite"
+        DirectionVirage.LEGER_GAUCHE -> "légèrement à gauche"
+        DirectionVirage.GAUCHE -> "à gauche"
+        DirectionVirage.FORT_GAUCHE -> "franchement à gauche"
+        DirectionVirage.DEMI_TOUR -> "demi-tour"
+        DirectionVirage.DEPART, DirectionVirage.ROND_POINT, DirectionVirage.ARRIVEE -> null
+    }
 
     private fun ordinalSortie(n: Int): String = when (n) {
         1 -> "première"
