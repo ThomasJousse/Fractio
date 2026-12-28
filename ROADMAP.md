@@ -7,10 +7,10 @@
 - [x] Ajouter le réglage local persisté `syncSanteConnectActive` (`StateFlow<Boolean>`, `false` par défaut, non inclus dans les sauvegardes JSON) dans `Reglages.kt`
 
 ## Lot 2 — Créer la synchronisation Santé Connect fiable et testée
-- [ ] Créer `SyncSanteConnect.kt` en séparant la conversion pure d'une `Sortie` et la passerelle injectable vers `HealthConnectClient`
-- [ ] Construire `ExerciseSessionRecord` (`EXERCISE_TYPE_RUNNING`) et `DistanceRecord` (uniquement si distance GPS > 0 et `WRITE_DISTANCE` accordée) en mode `Metadata.activelyRecorded` (type téléphone) avec identifiants anti-doublon distincts (`fractio-sortie-<id>`, `fractio-distance-<id>`)
-- [ ] Gérer les 3 états du SDK (disponible, mise à jour/installation requise, indisponible), les permissions partielles (`WRITE_EXERCISE` seule) et toute erreur système sans jamais bloquer ni faire planter Fractio
-- [ ] Couvrir tous les cas normaux et limites par des tests unitaires dédiés (conversion, durée nulle, distance présente/absente, permission partielle, erreur/révocation, idempotence)
+- [x] Créer `SyncSanteConnect.kt` en séparant la conversion pure d'une `Sortie` et la passerelle injectable vers `HealthConnectClient`
+- [x] Construire `ExerciseSessionRecord` (`EXERCISE_TYPE_RUNNING`) et `DistanceRecord` (uniquement si distance GPS > 0 et `WRITE_DISTANCE` accordée) en mode `Metadata.activelyRecorded` (type téléphone) avec identifiants anti-doublon distincts (`fractio-sortie-<id>`, `fractio-distance-<id>`)
+- [x] Gérer les 3 états du SDK (disponible, mise à jour/installation requise, indisponible), les permissions partielles (`WRITE_EXERCISE` seule) et toute erreur système sans jamais bloquer ni faire planter Fractio
+- [x] Couvrir tous les cas normaux et limites par des tests unitaires dédiés (conversion, durée nulle, distance présente/absente, permission partielle, erreur/révocation, idempotence)
 
 ## Lot 3 — Ajouter la section Santé Connect dans les Réglages et l'envoi manuel dans le Journal
 - [ ] Créer `ReglagesSanteConnect.kt` et l'afficher dans `EcranReglages.kt` : interrupteur d'activation, demande de permissions, état lisible (y compris distance non autorisée ou Santé Connect à installer/mettre à jour), rafraîchissement au retour (`compteurRetours()`) et bouton « Ouvrir Santé Connect »
