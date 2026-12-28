@@ -1,9 +1,11 @@
 package fr.fractio.donnees
 
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
 import fr.fractio.BuildConfig
 import fr.fractio.core.Allure
+import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import fr.fractio.core.ProfilVitesses
 import fr.fractio.core.Sauvegarde
@@ -58,6 +60,31 @@ class Reglages(context: Context) {
     var sortieEnCours: String?
         get() = prefs.getString(CLE_SORTIE, null)
         set(v) = prefs.edit(commit = true) { if (v == null) remove(CLE_SORTIE) else putString(CLE_SORTIE, v) }
+
+    /** Sauvegarde asynchrone d'un point de reprise en cours de sortie (évite de bloquer le thread principal). */
+    fun sauverSortieEnCoursAsync(valeur: String?) {
+        prefs.edit { if (valeur == null) remove(CLE_SORTIE) else putString(CLE_SORTIE, valeur) }
+    }
+
+    /** Parcours GPS en attente pendant la demande d'autorisations avant le départ. */
+    var parcoursADemarrer: ParcoursBoucle?
+        get() {
+            val brut = prefs.getString(CLE_PARCOURS_A_DEMARRER, null) ?: return null
+            return try {
+                Sauvegarde.jsonCompact.decodeFromString(ParcoursBoucle.serializer(), brut)
+            } catch (e: Exception) {
+                Log.w(TAG, "Parcours en attente illisible", e)
+                prefs.edit { remove(CLE_PARCOURS_A_DEMARRER) }
+                null
+            }
+        }
+        set(v) = prefs.edit {
+            if (v == null) {
+                remove(CLE_PARCOURS_A_DEMARRER)
+            } else {
+                putString(CLE_PARCOURS_A_DEMARRER, Sauvegarde.jsonCompact.encodeToString(ParcoursBoucle.serializer(), v))
+            }
+        }
 
     private val _seancesCochees = MutableStateFlow(prefs.getStringSet(CLE_PROG_COCHEES, emptySet()).orEmpty().toSet())
     /** Séances de programme cochées manuellement. */
@@ -181,12 +208,14 @@ class Reglages(context: Context) {
         set(v) = prefs.edit { putInt(CLE_INDEX_CAP, v) }
 
     companion object {
+        private const val TAG = "FractioReglages"
         const val VOLUME_MIN = 0.2f
         private const val CLE_THEME = "mode_theme"
         private const val CLE_VOLUME = "volume_annonces"
         private const val CLE_JETON = "jeton_github"
         private const val CLE_BATTERIE = "batterie_proposee"
         private const val CLE_SORTIE = "sortie_en_cours"
+        private const val CLE_PARCOURS_A_DEMARRER = "parcours_a_demarrer"
         private const val CLE_PROG_COCHEES = "programme_seances_cochees"
         private const val CLE_PROG_DECOCHEES = "programme_seances_decochees"
         private const val CLE_VITESSES = "gps_profil_vitesses"

@@ -80,6 +80,7 @@ import fr.fractio.core.Recommandation
 import fr.fractio.core.Seance
 import fr.fractio.core.SeancePlan
 import fr.fractio.core.SemainePlan
+import fr.fractio.core.SuiviJournal
 import fr.fractio.core.TendanceCharge
 import fr.fractio.core.TypePartie
 import fr.fractio.core.dureeSecondes
@@ -97,13 +98,6 @@ private fun Niveau.couleurs(): Triple<Color, Color, Color> = when (this) {
     Niveau.CONFIRME -> Triple(Washi.fujiPale, Washi.fuji, Washi.fujiFonce)
 }
 
-private fun estFaite(
-    seance: Seance,
-    nomsJournalTermines: Set<String>,
-    cochees: Set<String>,
-    decochees: Set<String>,
-): Boolean = (seance.id in cochees) || (seance.nom in nomsJournalTermines && seance.id !in decochees)
-
 @Composable
 fun EcranProgrammes(
     onOuvrirPlan: (String) -> Unit,
@@ -118,7 +112,7 @@ fun EcranProgrammes(
     val vitesses by reglages.profilVitesses.collectAsStateWithLifecycle()
     val cochees by reglages.seancesCochees.collectAsStateWithLifecycle()
     val decochees by reglages.seancesDecochees.collectAsStateWithLifecycle()
-    val nomsTermines = remember(journal) { journal.filter { it.terminee }.map { it.nomSeance }.toSet() }
+    val suiviJournal = remember(journal) { SuiviJournal(journal) }
     val recommandation = remember(journal, vitesses, cochees, decochees) {
         AnalyseurProgression.recommander(journal, vitesses, cochees, decochees, System.currentTimeMillis())
     }
@@ -202,8 +196,8 @@ fun EcranProgrammes(
 
         if (section == SectionCatalogue.PLANS) {
             items(plansFiltres, key = { it.id }) { plan ->
-                val faites = plan.toutesLesSeances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
-                val prochaine = plan.toutesLesSeances.firstOrNull { !estFaite(it.seance, nomsTermines, cochees, decochees) }
+                val faites = plan.toutesLesSeances.count { suiviJournal.estFaite(it.seance, cochees, decochees) }
+                val prochaine = plan.toutesLesSeances.firstOrNull { !suiviJournal.estFaite(it.seance, cochees, decochees) }
                 CartePlan(
                     plan = plan,
                     faites = faites,
@@ -255,7 +249,7 @@ fun EcranProgrammes(
                     CarteCircuit(
                         circuit = circuit,
                         ouvert = ouvert,
-                        dejaFait = circuit.seance.nom in nomsTermines,
+                        dejaFait = suiviJournal.estFaiteParJournal(circuit.seance),
                         onBasculer = { circuitOuvert = if (ouvert) null else circuit.id },
                         onDemarrer = { onDemarrer(circuit.seance) },
                         onPersonnaliser = { onPersonnaliser(circuit.seance) },
@@ -685,7 +679,7 @@ fun EcranDetailPlan(
     val vitesses by reglages.profilVitesses.collectAsStateWithLifecycle()
     val cochees by reglages.seancesCochees.collectAsStateWithLifecycle()
     val decochees by reglages.seancesDecochees.collectAsStateWithLifecycle()
-    val nomsTermines = remember(journal) { journal.filter { it.terminee }.map { it.nomSeance }.toSet() }
+    val suiviJournal = remember(journal) { SuiviJournal(journal) }
     val profil = remember(journal, vitesses) {
         AnalyseurProgression.analyser(journal, vitesses, System.currentTimeMillis())
     }
@@ -694,8 +688,8 @@ fun EcranDetailPlan(
     var semainesBascules by rememberSaveable { mutableStateOf(emptyList<Int>()) }
 
     val coeffActif = if (adapterActive) profil.coefficientCharge else 1.0
-    val faites = plan.toutesLesSeances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
-    val prochaine = plan.toutesLesSeances.firstOrNull { !estFaite(it.seance, nomsTermines, cochees, decochees) }
+    val faites = plan.toutesLesSeances.count { suiviJournal.estFaite(it.seance, cochees, decochees) }
+    val prochaine = plan.toutesLesSeances.firstOrNull { !suiviJournal.estFaite(it.seance, cochees, decochees) }
     val prochaineEffective = remember(prochaine, coeffActif) {
         prochaine?.let { AnalyseurProgression.adapterSeance(it.seance, coeffActif) }
     }
@@ -834,7 +828,7 @@ fun EcranDetailPlan(
             }
 
             for (semaine in plan.semaines) {
-                val faitesSemaine = semaine.seances.count { estFaite(it.seance, nomsTermines, cochees, decochees) }
+                val faitesSemaine = semaine.seances.count { suiviJournal.estFaite(it.seance, cochees, decochees) }
                 val terminee = faitesSemaine == semaine.seances.size
                 // Une semaine 100 % terminée est repliée par défaut, mais dépliable d'un appui.
                 val depliee = if (semaine.numero in semainesBascules) terminee else !terminee
@@ -856,8 +850,8 @@ fun EcranDetailPlan(
                 }
                 if (depliee) {
                     items(semaine.seances, key = { it.seance.id }) { sp ->
-                        val faiteParJournal = sp.seance.nom in nomsTermines
-                        val faite = estFaite(sp.seance, nomsTermines, cochees, decochees)
+                        val faiteParJournal = suiviJournal.estFaiteParJournal(sp.seance)
+                        val faite = suiviJournal.estFaite(sp.seance, cochees, decochees)
                         val ouverte = seanceOuverte == sp.seance.id
                         val seanceEffective = remember(sp.seance.id, coeffActif, faite) {
                             if (faite) sp.seance else AnalyseurProgression.adapterSeance(sp.seance, coeffActif)

@@ -19,6 +19,10 @@ data class Sortie(
     val distanceMetres: Int? = null,
     /** Statistiques détaillées de la sortie (null pour les sorties enregistrées avant cette version). */
     val stats: StatsSortie? = null,
+    /** Identifiant de la séance effectivement lancée (null pour les anciennes sorties). */
+    val seanceId: String? = null,
+    /** Identifiant de la séance d'origine si la séance lancée était adaptée automatiquement. */
+    val seanceOriginaleId: String? = null,
 )
 
 /** Contenu du fichier `fractio-sauvegarde-AAAA-MM-JJ.json`. */
@@ -32,6 +36,8 @@ data class FichierSauvegarde(
     val seancesCochees: Set<String> = emptySet(),
     val seancesDecochees: Set<String> = emptySet(),
     val profilVitesses: ProfilVitesses? = null,
+    val domicile: PointGps? = null,
+    val calibrationAuto: Boolean? = null,
 ) {
     companion object {
         const val FORMAT = "fractio"
@@ -108,7 +114,16 @@ object Sauvegarde {
         }
         val cochees = seancesCocheesExistantes + importe.seancesCochees
         val decochees = (seancesDecocheesExistantes + importe.seancesDecochees) - cochees
-        return ResultatImport(aEnregistrer, remplacees, sortiesAjoutees, cochees, decochees, importe.profilVitesses)
+        return ResultatImport(
+            seancesAEnregistrer = aEnregistrer,
+            seancesRemplacees = remplacees,
+            sortiesAjoutees = sortiesAjoutees,
+            seancesCochees = cochees,
+            seancesDecochees = decochees,
+            profilVitesses = importe.profilVitesses,
+            domicile = importe.domicile,
+            calibrationAuto = importe.calibrationAuto,
+        )
     }
 
     private fun cleNom(nom: String) = nom.trim().lowercase()
@@ -121,6 +136,8 @@ data class ResultatImport(
     val seancesCochees: Set<String> = emptySet(),
     val seancesDecochees: Set<String> = emptySet(),
     val profilVitesses: ProfilVitesses? = null,
+    val domicile: PointGps? = null,
+    val calibrationAuto: Boolean? = null,
 ) {
     val seancesAjoutees: Int get() = seancesAEnregistrer.size - seancesRemplacees
 }

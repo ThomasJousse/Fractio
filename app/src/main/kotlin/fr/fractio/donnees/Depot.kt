@@ -1,6 +1,8 @@
 package fr.fractio.donnees
 
 import android.content.Context
+import android.util.Log
+import androidx.core.content.edit
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.room.withTransaction
@@ -28,15 +30,35 @@ class Depot(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val base = Room.databaseBuilder(context, BaseFractio::class.java, "fractio.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
         .build()
     private val seanceDao = base.seances()
     private val sortieDao = base.sorties()
+    private val prefsTemporaires = context.getSharedPreferences(PREFS_TEMPORAIRES, Context.MODE_PRIVATE)
     private val temporaires = ConcurrentHashMap<String, Seance>()
 
-    /** Enregistre en mémoire une séance adaptée à la volée pour pouvoir la lancer sans encombrer Room. */
+    /** Enregistre en mémoire et sur disque une séance adaptée à la volée pour survivre à une recréation du processus. */
     fun enregistrerTemporaire(seance: Seance) {
         temporaires[seance.id] = seance
+        val json = Sauvegarde.jsonCompact.encodeToString(Seance.serializer(), seance)
+        prefsTemporaires.edit {
+            if (prefsTemporaires.all.size >= MAX_TEMPORAIRES && !prefsTemporaires.contains(seance.id)) {
+                clear()
+            }
+            putString(seance.id, json)
+        }
+    }
+
+    private fun lireTemporaire(id: String): Seance? {
+        temporaires[id]?.let { return it }
+        val brut = prefsTemporaires.getString(id, null) ?: return null
+        return try {
+            Sauvegarde.jsonCompact.decodeFromString(Seance.serializer(), brut).also { temporaires[id] = it }
+        } catch (e: Exception) {
+            Log.w(TAG, "Séance temporaire illisible ($id)", e)
+            prefsTemporaires.edit { remove(id) }
+            null
+        }
     }
 
     val seances: SharedFlow<List<Seance>> = seanceDao.toutes()
@@ -50,7 +72,7 @@ class Depot(
     fun suivreSeance(id: String): Flow<Seance?> = seanceDao.suivre(id).map { it?.versSeance() }
 
     suspend fun seance(id: String): Seance? =
-        seanceDao.parId(id)?.versSeance() ?: temporaires[id] ?: Catalogue.seanceParId(id)
+        seanceDao.parId(id)?.versSeance() ?: lireTemporaire(id) ?: Catalogue.seanceParId(id)
 
     suspend fun enregistrer(seance: Seance) {
         val ordre = seanceDao.parId(seance.id)?.ordre ?: System.currentTimeMillis()
@@ -93,6 +115,8 @@ class Depot(
             seancesCochees = reglages?.seancesCochees?.value ?: emptySet(),
             seancesDecochees = reglages?.seancesDecochees?.value ?: emptySet(),
             profilVitesses = reglages?.profilVitesses?.value,
+            domicile = reglages?.domicile?.value,
+            calibrationAuto = reglages?.calibrationAuto?.value,
         ),
     )
 
@@ -113,6 +137,8 @@ class Depot(
         }
         reglages?.appliquerProgressionProgramme(resultat.seancesCochees, resultat.seancesDecochees)
         resultat.profilVitesses?.let { reglages?.appliquerProfilVitesses(it) }
+        resultat.domicile?.let { reglages?.enregistrerDomicile(it) }
+        resultat.calibrationAuto?.let { reglages?.changerCalibrationAuto(it) }
         return resultat
     }
 
@@ -140,10 +166,13 @@ class Depot(
         stats = statsJson?.let {
             try {
                 Sauvegarde.jsonCompact.decodeFromString(StatsSortie.serializer(), it)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Statistiques de sortie illisibles ($id)", e)
                 null
             }
         },
+        seanceId = seanceId,
+        seanceOriginaleId = seanceOriginaleId,
     )
 
     private fun Sortie.versEntite() = SortieEntite(
@@ -155,9 +184,15 @@ class Depot(
         dureeSecondes = dureeSecondes,
         distanceMetres = distanceMetres,
         statsJson = stats?.let { Sauvegarde.jsonCompact.encodeToString(StatsSortie.serializer(), it) },
+        seanceId = seanceId,
+        seanceOriginaleId = seanceOriginaleId,
     )
 
     companion object {
+        private const val TAG = "FractioDepot"
+        private const val PREFS_TEMPORAIRES = "seances_temporaires"
+        private const val MAX_TEMPORAIRES = 20
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sorties ADD COLUMN distanceMetres INTEGER")
@@ -167,6 +202,13 @@ class Depot(
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sorties ADD COLUMN statsJson TEXT")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sorties ADD COLUMN seanceId TEXT")
+                db.execSQL("ALTER TABLE sorties ADD COLUMN seanceOriginaleId TEXT")
             }
         }
     }

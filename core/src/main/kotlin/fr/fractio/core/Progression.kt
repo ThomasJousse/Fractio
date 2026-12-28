@@ -50,6 +50,42 @@ data class Recommandation(
 )
 
 /**
+ * Indexe les sorties terminées du journal pour savoir si une séance de programme ou de circuit
+ * a déjà été effectuée : correspondance par identifiant en priorité (`seanceOriginaleId` /
+ * `seanceId`), avec repli sur le nom uniquement pour les anciennes sorties sans identifiant.
+ */
+class SuiviJournal(journal: List<Sortie>) {
+    private val idsTermines: Set<String>
+    private val nomsHistoriquesTermines: Set<String>
+
+    init {
+        val ids = HashSet<String>()
+        val noms = HashSet<String>()
+        for (sortie in journal) {
+            if (!sortie.terminee) continue
+            val aUnId = sortie.seanceId != null || sortie.seanceOriginaleId != null
+            if (aUnId) {
+                sortie.seanceId?.let {
+                    ids.add(it)
+                    ids.add(AnalyseurProgression.idSeanceOriginale(it))
+                }
+                sortie.seanceOriginaleId?.let { ids.add(it) }
+            } else {
+                noms.add(sortie.nomSeance)
+            }
+        }
+        idsTermines = ids
+        nomsHistoriquesTermines = noms
+    }
+
+    fun estFaiteParJournal(seance: Seance): Boolean =
+        (seance.id in idsTermines) || (seance.nom in nomsHistoriquesTermines)
+
+    fun estFaite(seance: Seance, cochees: Set<String>, decochees: Set<String>): Boolean =
+        (seance.id in cochees) || (estFaiteParJournal(seance) && seance.id !in decochees)
+}
+
+/**
  * Moteur d'analyse et d'adaptation progressive : ajuste le niveau suggéré, l'ordre des plans
  * et le volume des séances selon la fréquence réelle, les durées tenues, le taux de réussite
  * et l'évolution des vitesses GPS.
@@ -270,6 +306,20 @@ object AnalyseurProgression {
         )
     }
 
+    /** Retourne l'identifiant d'origine d'une séance éventuellement adaptée (`adapt-<id>-<coeff>`). */
+    fun idSeanceOriginale(seanceId: String): String {
+        if (!seanceId.startsWith("adapt-")) return seanceId
+        val sansPrefixe = seanceId.removePrefix("adapt-")
+        val dernierTiret = sansPrefixe.lastIndexOf('-')
+        if (dernierTiret <= 0) return seanceId
+        val suffixe = sansPrefixe.substring(dernierTiret + 1)
+        return if (suffixe.isNotEmpty() && suffixe.all { it.isDigit() }) {
+            sansPrefixe.substring(0, dernierTiret)
+        } else {
+            seanceId
+        }
+    }
+
     /** Construit la recommandation complète pour aujourd'hui et trie plans & circuits par pertinence. */
     fun recommander(
         journal: List<Sortie>,
@@ -279,8 +329,8 @@ object AnalyseurProgression {
         maintenantEpochMs: Long,
     ): Recommandation {
         val profil = analyser(journal, vitesses, maintenantEpochMs)
-        val nomsTermines = journal.filter { it.terminee }.map { it.nomSeance }.toSet()
-        fun estFaite(s: Seance) = (s.id in cochees) || (s.nom in nomsTermines && s.id !in decochees)
+        val suivi = SuiviJournal(journal)
+        fun estFaite(s: Seance) = suivi.estFaite(s, cochees, decochees)
 
         // Plans triés : niveau estimé en premier, puis niveaux proches (supérieur avant inférieur si en montée)
         val plansTries = Catalogue.plans.sortedWith(

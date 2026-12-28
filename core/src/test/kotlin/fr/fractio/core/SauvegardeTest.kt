@@ -93,6 +93,36 @@ class SauvegardeTest {
     }
 
     @Test
+    fun `domicile calibrationAuto et ids de seance sauvegardes et retrocompatibles`() {
+        val ancienJson = """{"format":"fractio","version":1,"exporteLeEpochMs":1,"seances":[],"journal":[{"id":"j1","debutEpochMs":10,"nomSeance":"Footing","terminee":true,"dureeSecondes":600}]}"""
+        val reluAncien = Sauvegarde.lire(ancienJson)
+        assertEquals(null, reluAncien.domicile)
+        assertEquals(null, reluAncien.calibrationAuto)
+        assertEquals(null, reluAncien.journal.single().seanceId)
+        assertEquals(null, reluAncien.journal.single().seanceOriginaleId)
+
+        val sortieAvecIds = sortie.copy(
+            seanceId = "adapt-cat-plan-premiers-pas-s1-1-115",
+            seanceOriginaleId = "cat-plan-premiers-pas-s1-1",
+        )
+        val complet = FichierSauvegarde(
+            exporteLeEpochMs = 3L,
+            seances = listOf(seance),
+            journal = listOf(sortieAvecIds),
+            domicile = PointGps(48.8566, 2.3522),
+            calibrationAuto = false,
+        )
+        val relu = Sauvegarde.lire(Sauvegarde.ecrire(complet))
+        assertEquals(complet, relu)
+
+        val fusion = Sauvegarde.fusionner(emptyList(), emptyList(), relu)
+        assertEquals(PointGps(48.8566, 2.3522), fusion.domicile)
+        assertEquals(false, fusion.calibrationAuto)
+        assertEquals("adapt-cat-plan-premiers-pas-s1-1-115", fusion.sortiesAjoutees.single().seanceId)
+        assertEquals("cat-plan-premiers-pas-s1-1", fusion.sortiesAjoutees.single().seanceOriginaleId)
+    }
+
+    @Test
     fun `sons wav valides`() {
         for (a in Allure.entries) {
             val wav = Sons.wavAllure(a)

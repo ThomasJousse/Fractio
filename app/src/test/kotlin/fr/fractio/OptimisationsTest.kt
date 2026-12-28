@@ -6,9 +6,19 @@ import android.os.SystemClock
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
+import fr.fractio.core.AnalyseurProgression
 import fr.fractio.core.Catalogue
+import fr.fractio.core.DirectionVirage
 import fr.fractio.core.Etape
+import fr.fractio.core.EtatStatsSortie
+import fr.fractio.core.InstructionGps
+import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.PassageKm
+import fr.fractio.core.PointGps
+import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
+import fr.fractio.donnees.Depot
+import fr.fractio.donnees.Reglages
 import fr.fractio.maj.MiseAJour
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
@@ -132,5 +142,116 @@ class OptimisationsTest {
         appli.reglages.changerModeTheme(fr.fractio.donnees.ModeTheme.CLAIR)
         assertEquals(fr.fractio.donnees.ModeTheme.CLAIR, appli.reglages.modeTheme.value)
         appli.reglages.changerModeTheme(fr.fractio.donnees.ModeTheme.SYSTEME)
+    }
+
+    @Test
+    fun `seance adaptee et parcours en attente survivent a une recreation du processus`() = runBlocking {
+        val base = Catalogue.plans.first().toutesLesSeances.first().seance
+        val adaptee = AnalyseurProgression.adapterSeance(base, 1.15)
+        appli.depot.enregistrerTemporaire(adaptee)
+
+        // Simule un nouveau Depot (comme après redémarrage du processus)
+        val nouveauDepot = Depot(appli)
+        val relue = nouveauDepot.seance(adaptee.id)
+        assertEquals(adaptee, relue)
+
+        val parcours = ParcoursBoucle(
+            depart = PointGps(48.8566, 2.3522),
+            points = listOf(PointGps(48.8566, 2.3522), PointGps(48.8600, 2.3560), PointGps(48.8566, 2.3522)),
+            distanceTotaleMetres = 1200,
+            instructions = listOf(InstructionGps(DirectionVirage.DEPART, "Rue Test", PointGps(48.8566, 2.3522), 0.0)),
+        )
+        appli.reglages.parcoursADemarrer = parcours
+        val nouveauxReglages = Reglages(appli)
+        assertEquals(parcours, nouveauxReglages.parcoursADemarrer)
+        nouveauxReglages.parcoursADemarrer = null
+        assertNull(appli.reglages.parcoursADemarrer)
+    }
+
+    @Test
+    fun `export et import conservent domicile et calibrationAuto sans ecraser sur ancien fichier`() = runBlocking {
+        val dom = PointGps(48.8566, 2.3522)
+        appli.reglages.enregistrerDomicile(dom)
+        appli.reglages.changerCalibrationAuto(false)
+
+        val json = appli.depot.exporter(appli.reglages)
+        appli.reglages.enregistrerDomicile(null)
+        appli.reglages.changerCalibrationAuto(true)
+
+        appli.depot.importer(json, appli.reglages)
+        assertEquals(dom, appli.reglages.domicile.value)
+        assertFalse(appli.reglages.calibrationAuto.value)
+
+        // Un ancien fichier sans domicile ni calibrationAuto ne doit pas écraser les réglages actuels
+        val ancienJson = """{"format":"fractio","version":1,"exporteLeEpochMs":1,"seances":[],"journal":[]}"""
+        appli.depot.importer(ancienJson, appli.reglages)
+        assertEquals(dom, appli.reglages.domicile.value)
+        assertFalse(appli.reglages.calibrationAuto.value)
+
+        appli.reglages.enregistrerDomicile(null)
+        appli.reglages.changerCalibrationAuto(true)
+    }
+
+    @Test
+    fun `reprise apres fin preserve distance stats et enregistre seanceId et seanceOriginaleId`() {
+        val originale = Catalogue.plans.first().toutesLesSeances.first().seance
+        val adaptee = AnalyseurProgression.adapterSeance(originale, 1.15).copy(
+            echauffement = emptyList(),
+            corps = listOf(Etape(dureeSecondes = 10, allure = Allure.FOOTING)),
+            retourAuCalme = emptyList(),
+        )
+        appli.reglages.basculerSeanceProgramme(originale.id, faiteParJournal = true)
+        assertTrue(originale.id in appli.reglages.seancesDecochees.value)
+
+        val etatStats = EtatStatsSortie(
+            distanceTotaleM = 2340.0,
+            vitesseMaxKmh = 12.6,
+            altitudeLissee = 62.0,
+            altitudeReference = 62.0,
+            denivelePositif = 24.0,
+            deniveleNegatif = 10.0,
+            prochainKm = 3,
+            tempsDebutKmS = 680.0,
+            kilometres = listOf(PassageKm(1, 340, 10.6, 12), PassageKm(2, 340, 10.6, 12)),
+            pointsTrace = listOf(PointGps(48.8566, 2.3522), PointGps(48.8650, 2.3620)),
+            recalculsGps = 1,
+        )
+        val parcours = ParcoursBoucle(
+            depart = PointGps(48.8566, 2.3522),
+            points = listOf(PointGps(48.8566, 2.3522), PointGps(48.8650, 2.3620)),
+            distanceTotaleMetres = 2400,
+            instructions = emptyList(),
+        )
+        val departPasse = SystemClock.elapsedRealtime() - 25_000L
+        val repriseJson = buildString {
+            append("{")
+            append("\"seance\":${Sauvegarde.jsonCompact.encodeToString(Seance.serializer(), adaptee)},")
+            append("\"departElapsedMs\":$departPasse,")
+            append("\"debutEpochMs\":1765000000123,")
+            append("\"parcours\":${Sauvegarde.jsonCompact.encodeToString(ParcoursBoucle.serializer(), parcours)},")
+            append("\"etatStats\":${Sauvegarde.jsonCompact.encodeToString(EtatStatsSortie.serializer(), etatStats)}")
+            append("}")
+        }
+        appli.reglages.sortieEnCours = repriseJson
+
+        Robolectric.buildService(SortieService::class.java, Intent(appli, SortieService::class.java))
+            .create()
+            .startCommand(0, 1)
+
+        repeat(40) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        }
+
+        val sortie = runBlocking { appli.depot.journal.first() }.firstOrNull { it.debutEpochMs == 1765000000123L }
+        assertNotNull("La sortie reprise avec stats doit être enregistrée", sortie)
+        assertEquals(2340, sortie!!.distanceMetres)
+        assertEquals(2, sortie.stats?.kilometres?.size)
+        assertEquals(24, sortie.stats?.denivelePositifMetres)
+        assertEquals(1, sortie.stats?.recalculsGps)
+        assertEquals(adaptee.id, sortie.seanceId)
+        assertEquals(originale.id, sortie.seanceOriginaleId)
+        assertFalse("La décoche sur la séance d'origine doit être réinitialisée", originale.id in appli.reglages.seancesDecochees.value)
+        SortieEnDirect.acquitter()
     }
 }

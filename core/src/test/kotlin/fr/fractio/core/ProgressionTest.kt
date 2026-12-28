@@ -134,4 +134,54 @@ class ProgressionTest {
         assertEquals(TendanceCharge.REPRISE_DOUCE, p.tendance)
         assertEquals(0.85, p.coefficientCharge)
     }
+
+    @Test
+    fun `suivi par identifiant reconnait seances adaptees evite collisions de noms et reste retrocompatible`() {
+        val plan = Catalogue.plans.first()
+        val s1 = plan.toutesLesSeances[0].seance
+        val s2 = plan.toutesLesSeances[1].seance
+        val s3 = plan.toutesLesSeances[2].seance
+        val s1Adaptee = AnalyseurProgression.adapterSeance(s1, 1.15)
+
+        assertEquals(s1.id, AnalyseurProgression.idSeanceOriginale(s1Adaptee.id))
+        assertEquals(s1.id, AnalyseurProgression.idSeanceOriginale(s1.id))
+        assertEquals("adapt-invalide-abc", AnalyseurProgression.idSeanceOriginale("adapt-invalide-abc"))
+
+        val journal = listOf(
+            // s1 faite en version adaptée (même si le nom aurait changé)
+            Sortie(
+                debutEpochMs = maintenant - 2 * jourMs,
+                nomSeance = "Ancien nom différent",
+                terminee = true,
+                dureeSecondes = 1500,
+                seanceId = s1Adaptee.id,
+                seanceOriginaleId = s1.id,
+            ),
+            // Séance personnelle portant le même nom que s2 mais un autre ID : ne doit PAS valider s2 !
+            Sortie(
+                debutEpochMs = maintenant - 3 * jourMs,
+                nomSeance = s2.nom,
+                terminee = true,
+                dureeSecondes = 1500,
+                seanceId = "perso-uuid-1234",
+                seanceOriginaleId = "perso-uuid-1234",
+            ),
+            // Ancienne sortie historique (sans seanceId) portant le nom de s3 : reste reconnue par repli
+            Sortie(
+                debutEpochMs = maintenant - 5 * jourMs,
+                nomSeance = s3.nom,
+                terminee = true,
+                dureeSecondes = 1500,
+            ),
+        )
+
+        val suivi = SuiviJournal(journal)
+        assertTrue(suivi.estFaiteParJournal(s1))
+        assertTrue(!suivi.estFaiteParJournal(s2))
+        assertTrue(suivi.estFaiteParJournal(s3))
+
+        val rec = AnalyseurProgression.recommander(journal, ProfilVitesses(), emptySet(), emptySet(), maintenant)
+        // s1 est déjà faite via son ID adapté, s2 ne l'est pas → prochaine conseillée du plan en cours = s2
+        assertEquals(s2.id, rec.seanceDuJour.seanceOriginale.id)
+    }
 }

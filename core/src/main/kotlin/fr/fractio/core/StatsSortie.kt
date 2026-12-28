@@ -110,6 +110,25 @@ object FormateurStats {
     }
 }
 
+/** Instantané sérialisable de [AccumulateurStatsSortie] pour reprendre une sortie sans perte. */
+@Serializable
+data class EtatStatsSortie(
+    val distanceTotaleM: Double = 0.0,
+    val vitesseMaxKmh: Double? = null,
+    val altitudeLissee: Double? = null,
+    val altitudeReference: Double? = null,
+    val denivelePositif: Double = 0.0,
+    val deniveleNegatif: Double = 0.0,
+    val altitudeDebutKm: Double? = null,
+    val prochainKm: Int = 1,
+    val tempsDebutKmS: Double = 0.0,
+    val kilometres: List<PassageKm> = emptyList(),
+    val distParAllure: Map<Allure, Double> = emptyMap(),
+    val tempsGpsParAllure: Map<Allure, Double> = emptyMap(),
+    val pointsTrace: List<PointGps> = emptyList(),
+    val recalculsGps: Int = 0,
+)
+
 /**
  * Accumule en direct toutes les métriques d'une sortie (distance GPS, pointe de vitesse lissée,
  * dénivelé filtré, passages au kilomètre, vitesse par allure et tracé simplifié).
@@ -117,6 +136,7 @@ object FormateurStats {
 class AccumulateurStatsSortie(
     private val programme: Programme,
     private val avecGuidageGps: Boolean,
+    etatInitial: EtatStatsSortie? = null,
 ) {
     private data class SegmentGlissant(val distanceM: Double, val dureeS: Double)
 
@@ -149,7 +169,43 @@ class AccumulateurStatsSortie(
     private val pointsTrace = mutableListOf<PointGps>()
     private var recalculsGps = 0
 
+    init {
+        if (etatInitial != null) {
+            distanceTotaleM = etatInitial.distanceTotaleM.coerceAtLeast(0.0)
+            vitesseMaxKmh = etatInitial.vitesseMaxKmh
+            altitudeLissee = etatInitial.altitudeLissee
+            altitudeReference = etatInitial.altitudeReference
+            denivelePositif = etatInitial.denivelePositif.coerceAtLeast(0.0)
+            deniveleNegatif = etatInitial.deniveleNegatif.coerceAtLeast(0.0)
+            altitudeDebutKm = etatInitial.altitudeDebutKm
+            prochainKm = etatInitial.prochainKm.coerceAtLeast(1)
+            tempsDebutKmS = etatInitial.tempsDebutKmS.coerceAtLeast(0.0)
+            kilometres.addAll(etatInitial.kilometres)
+            distParAllure.putAll(etatInitial.distParAllure)
+            tempsGpsParAllure.putAll(etatInitial.tempsGpsParAllure)
+            pointsTrace.addAll(etatInitial.pointsTrace)
+            recalculsGps = etatInitial.recalculsGps.coerceAtLeast(0)
+        }
+    }
+
     val distanceParcourueMetres: Int get() = distanceTotaleM.roundToInt()
+
+    fun exporterEtat(): EtatStatsSortie = EtatStatsSortie(
+        distanceTotaleM = distanceTotaleM,
+        vitesseMaxKmh = vitesseMaxKmh,
+        altitudeLissee = altitudeLissee,
+        altitudeReference = altitudeReference,
+        denivelePositif = denivelePositif,
+        deniveleNegatif = deniveleNegatif,
+        altitudeDebutKm = altitudeDebutKm,
+        prochainKm = prochainKm,
+        tempsDebutKmS = tempsDebutKmS,
+        kilometres = kilometres.toList(),
+        distParAllure = distParAllure.toMap(),
+        tempsGpsParAllure = tempsGpsParAllure.toMap(),
+        pointsTrace = simplifierTrace(pointsTrace, MAX_POINTS_REPRISE),
+        recalculsGps = recalculsGps,
+    )
 
     fun enregistrerRecalcul() {
         recalculsGps++
@@ -320,6 +376,7 @@ class AccumulateurStatsSortie(
         private const val SEUIL_DENIVELE_M = 4.0
         private const val PAS_TRACE_M = 20.0
         private const val MAX_POINTS_TRACE = 90
+        private const val MAX_POINTS_REPRISE = 180
 
         /** Réduit une trace à au plus [maxPoints] sommets en gardant départ et arrivée. */
         fun simplifierTrace(points: List<PointGps>, maxPoints: Int): List<PointGps> {

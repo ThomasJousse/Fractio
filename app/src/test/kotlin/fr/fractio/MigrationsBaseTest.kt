@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** Vérifie que les migrations Room v1 → v2 → v3 préservent les données existantes et le schéma attendu. */
+/** Vérifie que les migrations Room v1 → v2 → v3 → v4 préservent les données existantes et le schéma attendu. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class MigrationsBaseTest {
@@ -26,7 +26,7 @@ class MigrationsBaseTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun `migration 1 vers 3 preserve seances et sorties existantes`() = runBlocking {
+    fun `migration 1 vers 4 preserve seances et sorties existantes`() = runBlocking {
         val nomBase = "test_migration_1_3.db"
         context.deleteDatabase(nomBase)
 
@@ -52,6 +52,8 @@ class MigrationsBaseTest {
             assertEquals(1200, terminee.dureeSecondes)
             assertNull(terminee.distanceMetres)
             assertNull(terminee.statsJson)
+            assertNull(terminee.seanceId)
+            assertNull(terminee.seanceOriginaleId)
 
             val arretee = sorties.first { it.id == "o-2" }
             assertEquals(1_700_000_100_000L, arretee.debutEpochMs)
@@ -61,8 +63,10 @@ class MigrationsBaseTest {
             assertEquals(420, arretee.dureeSecondes)
             assertNull(arretee.distanceMetres)
             assertNull(arretee.statsJson)
+            assertNull(arretee.seanceId)
+            assertNull(arretee.seanceOriginaleId)
 
-            // Vérifie que les nouvelles colonnes v2 et v3 sont utilisables après migration
+            // Vérifie que les nouvelles colonnes v2, v3 et v4 sont utilisables après migration
             val nouvelleSortie = SortieEntite(
                 id = "o-3",
                 debutEpochMs = 1_700_000_300_000L,
@@ -72,6 +76,8 @@ class MigrationsBaseTest {
                 dureeSecondes = 2400,
                 distanceMetres = 6500,
                 statsJson = """{"dureePrevueSecondes":2400,"etapesTerminees":3,"etapesTotales":3}""",
+                seanceId = "adapt-cat-plan-objectif-30-s1-1-115",
+                seanceOriginaleId = "cat-plan-objectif-30-s1-1",
             )
             base.sorties().enregistrer(nouvelleSortie)
 
@@ -126,9 +132,48 @@ class MigrationsBaseTest {
         }
     }
 
+    @Test
+    fun `migration 3 vers 4 preserve statsJson et ajoute seanceId et seanceOriginaleId`() = runBlocking {
+        val nomBase = "test_migration_3_4.db"
+        context.deleteDatabase(nomBase)
+
+        creerBaseVersion3(nomBase)
+
+        val base = ouvrirBaseMigree(nomBase)
+        try {
+            val sorties = base.sorties().liste()
+            assertEquals(1, sorties.size)
+
+            val existante = sorties.single()
+            assertEquals("o-v3-existante", existante.id)
+            assertEquals(5100, existante.distanceMetres)
+            assertEquals("""{"dureePrevueSecondes":1800,"etapesTerminees":2,"etapesTotales":2}""", existante.statsJson)
+            assertNull(existante.seanceId)
+            assertNull(existante.seanceOriginaleId)
+
+            val nouvelle = SortieEntite(
+                id = "o-v4",
+                debutEpochMs = 1_700_000_600_000L,
+                nomSeance = "Séance 1",
+                terminee = true,
+                etapeAtteinte = null,
+                dureeSecondes = 1500,
+                distanceMetres = 3400,
+                statsJson = null,
+                seanceId = "adapt-cat-plan-premiers-pas-s1-1-115",
+                seanceOriginaleId = "cat-plan-premiers-pas-s1-1",
+            )
+            base.sorties().enregistrer(nouvelle)
+            assertEquals(nouvelle, base.sorties().liste().first { it.id == "o-v4" })
+        } finally {
+            base.close()
+            context.deleteDatabase(nomBase)
+        }
+    }
+
     private fun ouvrirBaseMigree(nomBase: String): BaseFractio =
         Room.databaseBuilder(context, BaseFractio::class.java, nomBase)
-            .addMigrations(Depot.MIGRATION_1_2, Depot.MIGRATION_2_3)
+            .addMigrations(Depot.MIGRATION_1_2, Depot.MIGRATION_2_3, Depot.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
 
@@ -214,6 +259,56 @@ class MigrationsBaseTest {
                 db.execSQL(
                     "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     arrayOf<Any?>("o-v2-chrono", 1_700_000_350_000L, "Sortie chrono", 0, "Échauffement · étape 1 sur 2", 300, null),
+                )
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+        helper.close()
+    }
+
+    private fun creerBaseVersion3(nomBase: String) {
+        val helper = object : SQLiteOpenHelper(context, nomBase, null, 3) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `seances` (
+                        `id` TEXT NOT NULL,
+                        `nom` TEXT NOT NULL,
+                        `contenu` TEXT NOT NULL,
+                        `ordre` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sorties` (
+                        `id` TEXT NOT NULL,
+                        `debutEpochMs` INTEGER NOT NULL,
+                        `nomSeance` TEXT NOT NULL,
+                        `terminee` INTEGER NOT NULL,
+                        `etapeAtteinte` TEXT,
+                        `dureeSecondes` INTEGER NOT NULL,
+                        `distanceMetres` INTEGER,
+                        `statsJson` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres, statsJson) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(
+                        "o-v3-existante",
+                        1_700_000_500_000L,
+                        "Boucle 5 km",
+                        1,
+                        null,
+                        1800,
+                        5100,
+                        """{"dureePrevueSecondes":1800,"etapesTerminees":2,"etapesTotales":2}""",
+                    ),
                 )
             }
 

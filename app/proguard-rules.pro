@@ -30,6 +30,8 @@
 -keep class fr.fractio.core.StatsSortie { *; }
 -keep class fr.fractio.core.StatAllure { *; }
 -keep class fr.fractio.core.PassageKm { *; }
+-keep class fr.fractio.core.EtatStatsSortie { *; }
+-keep class fr.fractio.core.EtatCalibration { *; }
 
 -keep,includedescriptorclasses class fr.fractio.sortie.SortieService$Reprise** { *; }
 

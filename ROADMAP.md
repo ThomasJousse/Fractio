@@ -11,9 +11,9 @@
 - [x] Annuler la requête précédente en cas de double appui sur « Autre boucle » (`EcranDepartBoucle.kt`) et sécuriser `guidage.recalculEnCours` avec un bloc `finally` (`SortieService.kt`)
 
 ## Lot 3 — Préserver l'état de l'app, le suivi des séances et la sauvegarde complète
-- [ ] Persister les séances adaptées (`adapt-*` dans `Depot.kt`), `parcoursADemarrer` (`MainActivity.kt`), ainsi que les stats et la distance déjà parcourue lors de la reprise (`SortieService.kt` / `Reprise`) pour résister à une recréation du processus par Android
-- [ ] Suivre les séances de programme par ID au lieu du nom en stockant `seanceId` et `seanceOriginaleId` dans `Sortie` (`Progression.kt`, `SortieService.kt`)
-- [ ] Inclure `domicile` et `calibrationAuto` dans l'export et l'import JSON de `Sauvegarde.kt`
+- [x] Persister les séances adaptées (`adapt-*` dans `Depot.kt`), `parcoursADemarrer` (`MainActivity.kt`), ainsi que les stats et la distance déjà parcourue lors de la reprise (`SortieService.kt` / `Reprise`) pour résister à une recréation du processus par Android
+- [x] Suivre les séances de programme par ID au lieu du nom en stockant `seanceId` et `seanceOriginaleId` dans `Sortie` (`Progression.kt`, `SortieService.kt`)
+- [x] Inclure `domicile` et `calibrationAuto` dans l'export et l'import JSON de `Sauvegarde.kt`
 
 ## Lot 4 — Clarifier l'architecture UI et plafonner le cache carte
 - [ ] Remplacer les `var` de navigation dispersés dans `MainActivity.kt` par un état scellé (`sealed interface Destination`)

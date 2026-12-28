@@ -76,13 +76,32 @@ data class ProfilVitesses(
     }
 }
 
+/** Instantané sérialisable de [AccumulateurCalibration] pour reprendre une sortie sans perte. */
+@Serializable
+data class EtatCalibration(
+    val distanceParAllure: Map<Allure, Double> = emptyMap(),
+    val tempsParAllure: Map<Allure, Double> = emptyMap(),
+)
+
 /**
  * Accumule pendant une sortie les segments GPS propres par allure afin de calibrer
  * [ProfilVitesses] en fin de sortie sans être biaisé par un feu rouge ou un saut GPS.
  */
-class AccumulateurCalibration {
+class AccumulateurCalibration(etatInitial: EtatCalibration? = null) {
     private val distanceParAllure = mutableMapOf<Allure, Double>()
     private val tempsParAllure = mutableMapOf<Allure, Double>()
+
+    init {
+        if (etatInitial != null) {
+            distanceParAllure.putAll(etatInitial.distanceParAllure)
+            tempsParAllure.putAll(etatInitial.tempsParAllure)
+        }
+    }
+
+    fun exporterEtat(): EtatCalibration = EtatCalibration(
+        distanceParAllure = distanceParAllure.toMap(),
+        tempsParAllure = tempsParAllure.toMap(),
+    )
 
     fun enregistrerSegment(allure: Allure, distanceMetres: Double, dureeSecondes: Double, precisionMetres: Float) {
         if (precisionMetres > PRECISION_MAX_M) return

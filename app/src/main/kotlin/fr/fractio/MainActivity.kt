@@ -123,21 +123,22 @@ private fun AppFractio() {
 
     // Lancement effectif (avec ou sans parcours GPS) : ne demande que les autorisations manquantes.
     var idADemarrer by rememberSaveable { mutableStateOf<String?>(null) }
-    var parcoursADemarrer by remember { mutableStateOf<ParcoursBoucle?>(null) }
     val autorisations = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        idADemarrer?.let { SortieService.demarrer(context, it, parcoursADemarrer) }
+        val parcours = reglages.parcoursADemarrer
+        reglages.parcoursADemarrer = null
+        idADemarrer?.let { SortieService.demarrer(context, it, parcours) }
         idADemarrer = null
-        parcoursADemarrer = null
         departBoucleSeance = null
     }
     val lancerSortie: (Seance, ParcoursBoucle?) -> Unit = { s, parcours ->
         val manquantes = autorisationsSortie(avecGps = parcours != null).filterNot { autorisee(context, it) }
         if (manquantes.isEmpty()) {
+            reglages.parcoursADemarrer = null
             departBoucleSeance = null
             SortieService.demarrer(context, s.id, parcours)
         } else if (idADemarrer == null) {
             idADemarrer = s.id
-            parcoursADemarrer = parcours
+            reglages.parcoursADemarrer = parcours
             autorisations.launch(manquantes.toTypedArray())
         }
     }

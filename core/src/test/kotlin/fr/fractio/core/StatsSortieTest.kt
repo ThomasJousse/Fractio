@@ -179,4 +179,69 @@ class StatsSortieTest {
         }
         assertTrue(acc.distanceParcourueMetres in 275..285, "distMarche=${acc.distanceParcourueMetres}")
     }
+
+    @Test
+    fun `instantane stats et calibration reprend sans perte apres redemarrage`() {
+        val programme = Programme(seance.miseAPlat())
+        val accAvant = AccumulateurStatsSortie(programme, avecGuidageGps = true)
+        val calAvant = AccumulateurCalibration()
+
+        var pos = PointGps(48.8566, 2.3522)
+        var tMs = 10_000L
+        // Première moitié : 400 s à 3 m/s = 1200 m (1er km franchi)
+        for (sec in 0..400 step 2) {
+            val prev = pos
+            if (sec > 0) {
+                pos = GeometrieGps.deplacer(pos, 6.0, 90.0)
+                calAvant.enregistrerSegment(Allure.FOOTING, GeometrieGps.distanceMetres(prev, pos), 2.0, 6f)
+            }
+            accAvant.enregistrerPoint(
+                point = pos,
+                precisionMetres = 6f,
+                altitudeMetres = 50.0 + sec * 0.05,
+                instantElapsedMs = tMs,
+                ecouleSeanceSecondes = sec.toDouble(),
+                allureCourante = Allure.FOOTING,
+            )
+            tMs += 2_000L
+        }
+        accAvant.enregistrerRecalcul()
+
+        // Sérialisation/désérialisation JSON comme dans SortieService.Reprise
+        val etatStatsJson = Sauvegarde.jsonCompact.encodeToString(EtatStatsSortie.serializer(), accAvant.exporterEtat())
+        val etatStatsRelu = Sauvegarde.jsonCompact.decodeFromString(EtatStatsSortie.serializer(), etatStatsJson)
+        val etatCalJson = Sauvegarde.jsonCompact.encodeToString(EtatCalibration.serializer(), calAvant.exporterEtat())
+        val etatCalRelu = Sauvegarde.jsonCompact.decodeFromString(EtatCalibration.serializer(), etatCalJson)
+
+        val accApres = AccumulateurStatsSortie(programme, avecGuidageGps = true, etatInitial = etatStatsRelu)
+        val calApres = AccumulateurCalibration(etatCalRelu)
+        assertEquals(accAvant.distanceParcourueMetres, accApres.distanceParcourueMetres)
+
+        // Deuxième moitié : encore 400 s à 3 m/s = +1200 m (2e km franchi)
+        for (sec in 402..800 step 2) {
+            val prev = pos
+            pos = GeometrieGps.deplacer(pos, 6.0, 90.0)
+            calApres.enregistrerSegment(Allure.FOOTING, GeometrieGps.distanceMetres(prev, pos), 2.0, 6f)
+            accApres.enregistrerPoint(
+                point = pos,
+                precisionMetres = 6f,
+                altitudeMetres = 70.0 + (sec - 400) * 0.05,
+                instantElapsedMs = tMs,
+                ecouleSeanceSecondes = sec.toDouble(),
+                allureCourante = Allure.FOOTING,
+            )
+            tMs += 2_000L
+        }
+
+        val stats = accApres.construire(dureeCourueSecondes = 800, terminee = false, distanceFinaleMetres = accApres.distanceParcourueMetres)
+        assertTrue(accApres.distanceParcourueMetres in 2350..2450, "dist=${accApres.distanceParcourueMetres}")
+        assertEquals(2, stats.kilometres.size)
+        assertEquals(1, stats.kilometres[0].numero)
+        assertEquals(2, stats.kilometres[1].numero)
+        assertEquals(1, stats.recalculsGps)
+        assertTrue((stats.denivelePositifMetres ?: 0) >= 30, "D+=${stats.denivelePositifMetres}")
+        val vitCal = calApres.vitessesObservees()[Allure.FOOTING]
+        assertNotNull(vitCal)
+        assertTrue(vitCal!! in 10.0..11.5, "vitCal=$vitCal")
+    }
 }

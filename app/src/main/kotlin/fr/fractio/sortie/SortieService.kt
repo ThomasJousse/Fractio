@@ -21,9 +21,12 @@ import fr.fractio.R
 import fr.fractio.appli
 import fr.fractio.core.AccumulateurCalibration
 import fr.fractio.core.AccumulateurStatsSortie
+import fr.fractio.core.AnalyseurProgression
 import fr.fractio.core.Annonces
 import fr.fractio.core.AnnoncesGps
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
+import fr.fractio.core.EtatCalibration
+import fr.fractio.core.EtatStatsSortie
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.GuidageGps
 import fr.fractio.core.ParcoursBoucle
@@ -66,6 +69,8 @@ class SortieService : Service() {
         val departElapsedMs: Long,
         val debutEpochMs: Long,
         val parcours: ParcoursBoucle? = null,
+        val etatStats: EtatStatsSortie? = null,
+        val etatCalibration: EtatCalibration? = null,
     )
 
     private class Active(
@@ -74,6 +79,8 @@ class SortieService : Service() {
         val departElapsedMs: Long,
         val debutEpochMs: Long,
         val guidage: GuidageGps?,
+        var parcoursActif: ParcoursBoucle?,
+        val avecGuidageGps: Boolean,
         val domicile: PointGps?,
         val calibration: AccumulateurCalibration,
         val stats: AccumulateurStatsSortie,
@@ -235,14 +242,20 @@ class SortieService : Service() {
         val idSession = sessionId
         if (ecoule >= programme.finMs) {
             active = Active(
-                reprise.seance,
-                programme,
-                reprise.departElapsedMs,
-                reprise.debutEpochMs,
+                seance = reprise.seance,
+                programme = programme,
+                departElapsedMs = reprise.departElapsedMs,
+                debutEpochMs = reprise.debutEpochMs,
                 guidage = null,
+                parcoursActif = reprise.parcours,
+                avecGuidageGps = reprise.parcours != null,
                 domicile = reprise.parcours?.depart,
-                calibration = AccumulateurCalibration(),
-                stats = AccumulateurStatsSortie(programme, avecGuidageGps = reprise.parcours != null),
+                calibration = AccumulateurCalibration(reprise.etatCalibration),
+                stats = AccumulateurStatsSortie(
+                    programme = programme,
+                    avecGuidageGps = reprise.parcours != null,
+                    etatInitial = reprise.etatStats,
+                ),
             )
             terminer(terminee = true)
             return true
@@ -269,8 +282,22 @@ class SortieService : Service() {
         return true
     }
 
-    private fun sauverReprise(reprise: Reprise) {
-        appli.reglages.sortieEnCours = Sauvegarde.jsonCompact.encodeToString(Reprise.serializer(), reprise)
+    private fun construireReprise(a: Active): Reprise = Reprise(
+        seance = a.seance,
+        departElapsedMs = a.departElapsedMs,
+        debutEpochMs = a.debutEpochMs,
+        parcours = a.parcoursActif,
+        etatStats = a.stats.exporterEtat(),
+        etatCalibration = a.calibration.exporterEtat(),
+    )
+
+    private fun sauverReprise(reprise: Reprise, asynchrone: Boolean = false) {
+        val json = Sauvegarde.jsonCompact.encodeToString(Reprise.serializer(), reprise)
+        if (asynchrone) {
+            appli.reglages.sauverSortieEnCoursAsync(json)
+        } else {
+            appli.reglages.sortieEnCours = json
+        }
     }
 
     private fun lancer(reprise: Reprise, depuisDebut: Boolean) {
@@ -282,9 +309,15 @@ class SortieService : Service() {
             departElapsedMs = reprise.departElapsedMs,
             debutEpochMs = reprise.debutEpochMs,
             guidage = guidage,
+            parcoursActif = reprise.parcours,
+            avecGuidageGps = guidage != null,
             domicile = reprise.parcours?.depart,
-            calibration = AccumulateurCalibration(),
-            stats = AccumulateurStatsSortie(programme, avecGuidageGps = guidage != null),
+            calibration = AccumulateurCalibration(reprise.etatCalibration),
+            stats = AccumulateurStatsSortie(
+                programme = programme,
+                avecGuidageGps = guidage != null,
+                etatInitial = reprise.etatStats,
+            ),
         )
         active = a
         boucle = scope.launch { derouler(a, depuisDebut) }
@@ -297,6 +330,7 @@ class SortieService : Service() {
     /** Suit le GPS en continu pendant la sortie : guidage vocal, recalcul et calibration. */
     private suspend fun suivreGps(a: Active, guidage: GuidageGps) {
         var derniereMesure: MesureGps? = null
+        var derniereSauvegardeMs = SystemClock.elapsedRealtime()
         CapteurGps.suivre(this@SortieService).collect { mesure ->
             if (active !== a) return@collect
             val t = ecoule(a)
@@ -324,6 +358,12 @@ class SortieService : Service() {
                 a.calibration.enregistrerSegment(allureCourante, d, dtS, mesure.precisionMetres)
             }
             derniereMesure = mesure
+
+            val maintenantMs = SystemClock.elapsedRealtime()
+            if (maintenantMs - derniereSauvegardeMs >= INTERVALLE_SAUVEGARDE_REPRISE_MS) {
+                derniereSauvegardeMs = maintenantMs
+                sauverReprise(construireReprise(a), asynchrone = true)
+            }
 
             val evenements = guidage.mettreAJour(
                 position = mesure.point,
@@ -376,9 +416,10 @@ class SortieService : Service() {
                     cleOrs = appli.reglages.cleOrs,
                 )
                 if (active !== a) return@launch
+                a.parcoursActif = nouveau
                 guidage.remplacerParcours(nouveau, SystemClock.elapsedRealtime())
                 a.stats.enregistrerRecalcul()
-                sauverReprise(Reprise(a.seance, a.departElapsedMs, a.debutEpochMs, nouveau))
+                sauverReprise(construireReprise(a))
                 if (!detecteur.enAppel()) {
                     lecteur?.direSecondaire(
                         if (estAjustement) AnnoncesGps.ajustementFinBoucle() else AnnoncesGps.parcoursRecalcule(),
@@ -565,10 +606,11 @@ class SortieService : Service() {
         }
         val distanceMetres = a.stats.distanceParcourueMetres.takeIf { it > 0 }
         // Calibration automatique progressive des vitesses par allure
-        if (a.guidage != null) {
+        if (a.avecGuidageGps) {
             appli.reglages.calibrerVitesses(a.calibration.vitessesObservees())
         }
         val statsSortie = a.stats.construire(dureeSecondes, terminee, distanceMetres)
+        val seanceOriginaleId = AnalyseurProgression.idSeanceOriginale(a.seance.id)
         val sortie = Sortie(
             debutEpochMs = a.debutEpochMs,
             nomSeance = a.seance.nom,
@@ -577,9 +619,14 @@ class SortieService : Service() {
             dureeSecondes = dureeSecondes,
             distanceMetres = distanceMetres,
             stats = statsSortie,
+            seanceId = a.seance.id,
+            seanceOriginaleId = seanceOriginaleId,
         )
         appli.reglages.sortieEnCours = null
-        if (terminee) appli.reglages.reinitialiserDecoche(a.seance.id)
+        if (terminee) {
+            appli.reglages.reinitialiserDecoche(seanceOriginaleId)
+            if (a.seance.id != seanceOriginaleId) appli.reglages.reinitialiserDecoche(a.seance.id)
+        }
         SortieEnDirect.publier(SortieEnDirect.Vue.Finie(a.seance.nom, terminee, dureeSecondes, etapeAtteinte, distanceMetres))
         val audioFin = lecteur
         if (!terminee) audioFin?.couper()
@@ -615,6 +662,7 @@ class SortieService : Service() {
     }
 
     override fun onDestroy() {
+        active?.let { sauverReprise(construireReprise(it)) }
         if (instance === this) instance = null
         try {
             unregisterReceiver(recepteurEcran)
@@ -649,6 +697,7 @@ class SortieService : Service() {
         private const val TOUR_ECRAN_ALLUME_MS = 250L
         private const val TOUR_ECRAN_ETEINT_MS = 2_000L
         private const val TOUR_ECRAN_ETEINT_REACTIF_MS = 10_000L
+        private const val INTERVALLE_SAUVEGARDE_REPRISE_MS = 15_000L
 
         fun demarrer(context: Context, seanceId: String, parcours: ParcoursBoucle? = null) {
             parcoursEnAttente = parcours
