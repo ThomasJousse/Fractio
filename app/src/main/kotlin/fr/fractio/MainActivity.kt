@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.Seance
@@ -244,7 +245,15 @@ private fun AppFractio() {
                                         contentDescription = null,
                                     )
                                 },
-                                label = { Text(o.titre) },
+                                label = {
+                                    Text(
+                                        o.titre,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
                                 colors = NavigationBarItemDefaults.colors(
                                     indicatorColor = Washi.sakura,
                                     selectedIconColor = Washi.sumi,
