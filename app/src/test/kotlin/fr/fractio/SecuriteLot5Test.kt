@@ -8,6 +8,7 @@ import fr.fractio.donnees.ChiffreurAesGcm
 import fr.fractio.donnees.ChiffreurSecrets
 import fr.fractio.donnees.Reglages
 import fr.fractio.maj.MiseAJour
+import fr.fractio.ui.lireTexteBorne
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.File
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -222,6 +224,53 @@ class SecuriteLot5Test {
             // Attendu
         } finally {
             fauxApk.delete()
+        }
+    }
+
+    @Test
+    fun `validerUrlTelechargement impose HTTPS et un domaine GitHub autorise`() {
+        val base = MiseAJour.validerUrlTelechargement(
+            "https://github.com/thomasjousse/fractio/releases/download/v25/fractio-1.0.25.apk",
+        )
+        assertEquals("https", base.protocol)
+
+        val cdn = MiseAJour.validerUrlTelechargement(
+            "https://objects.githubusercontent.com/github-production-release-asset/123",
+            base = base,
+        )
+        assertEquals("objects.githubusercontent.com", cdn.host)
+
+        val relative = MiseAJour.validerUrlTelechargement("/thomasjousse/fractio/releases/latest", base = base)
+        assertEquals("https://github.com/thomasjousse/fractio/releases/latest", relative.toString())
+
+        val refusees = listOf(
+            "http://github.com/thomasjousse/fractio/releases/download/v25/fractio.apk",
+            "https://evil.example/fractio.apk",
+            "https://evilgithub.com/fractio.apk",
+            "https://github.com.evil.example/fractio.apk",
+            "file:///data/local/tmp/fractio.apk",
+        )
+        for (url in refusees) {
+            try {
+                MiseAJour.validerUrlTelechargement(url, base = base)
+                fail("URL non autorisée acceptée : $url")
+            } catch (_: MiseAJour.Erreur) {
+                // Attendu
+            }
+        }
+    }
+
+    @Test
+    fun `lireTexteBorne rejette un fichier d import trop volumineux`() {
+        val petit = "bonjour-fractio"
+        assertEquals(petit, lireTexteBorne(ByteArrayInputStream(petit.toByteArray()), tailleMaxOctets = 64))
+
+        val tropGrand = ByteArray(128) { 'a'.code.toByte() }
+        try {
+            lireTexteBorne(ByteArrayInputStream(tropGrand), tailleMaxOctets = 64)
+            fail("Un fichier dépassant la taille maximale doit être rejeté")
+        } catch (_: IllegalArgumentException) {
+            // Attendu
         }
     }
 

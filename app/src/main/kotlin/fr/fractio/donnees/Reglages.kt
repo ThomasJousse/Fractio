@@ -161,7 +161,8 @@ class Reglages internal constructor(
         val brut = prefs.getString(CLE_VITESSES, null) ?: return ProfilVitesses()
         return try {
             Sauvegarde.jsonCompact.decodeFromString(ProfilVitesses.serializer(), brut)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Profil de vitesses illisible, retour aux valeurs par défaut.", e)
             ProfilVitesses()
         }
     }
@@ -194,7 +195,8 @@ class Reglages internal constructor(
         val brut = prefs.getString(CLE_DOMICILE, null) ?: return null
         return try {
             Sauvegarde.jsonCompact.decodeFromString(PointGps.serializer(), brut)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Coordonnées du domicile illisibles.", e)
             null
         }
     }

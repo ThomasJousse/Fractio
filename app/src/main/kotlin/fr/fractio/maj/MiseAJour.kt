@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.util.Log
 import android.widget.Toast
 import fr.fractio.BuildConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -39,9 +41,31 @@ object MiseAJour {
 
     class Erreur(message: String) : Exception(message)
 
+    private const val TAG = "FractioMiseAJour"
     private const val TAILLE_MAX_APK_OCTETS = 200L * 1024L * 1024L
     private val REGEX_SHA256 = Regex("^[0-9a-fA-F]{64}$")
     private val SIGNATURE_ZIP = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+
+    /** Vérifie qu'une URL de téléchargement ou redirection reste en HTTPS sur un domaine GitHub autorisé. */
+    internal fun validerUrlTelechargement(urlBrute: String, base: URL? = null): URL {
+        val url = try {
+            if (base != null) URL(base, urlBrute.trim()) else URL(urlBrute.trim())
+        } catch (e: Exception) {
+            throw Erreur("Adresse de téléchargement invalide.")
+        }
+        if (!url.protocol.equals("https", ignoreCase = true)) {
+            throw Erreur("Lien de téléchargement non sécurisé refusé (HTTPS requis).")
+        }
+        val hote = url.host.lowercase(Locale.ROOT)
+        val hoteAutorise = hote == "github.com" ||
+            hote == "api.github.com" ||
+            hote.endsWith(".github.com") ||
+            hote.endsWith(".githubusercontent.com")
+        if (!hoteAutorise) {
+            throw Erreur("Source de téléchargement non autorisée : $hote")
+        }
+        return url
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -75,6 +99,7 @@ object MiseAJour {
         val urlApk = apk["browser_download_url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: apk["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: throw Erreur("Lien de téléchargement absent dans la version $tag.")
+        validerUrlTelechargement(urlApk)
         val taille = apk["size"]?.jsonPrimitive?.longOrNull ?: 0L
         val sha256 = extraireSha256(apk["digest"]?.jsonPrimitive?.contentOrNull, tag)
         return Version(
@@ -150,15 +175,17 @@ object MiseAJour {
     /** Télécharge l'APK dans le cache de l'appli, avec notification par palier de 1 %. */
     suspend fun telecharger(context: Context, v: Version, progression: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
-            var conn = ouvrir(v.urlApk)
+            var urlCourante = validerUrlTelechargement(v.urlApk)
+            var conn = ouvrir(urlCourante.toString())
             try {
                 conn.setRequestProperty("Accept", "application/octet-stream")
                 conn.instanceFollowRedirects = false
                 var redirections = 0
                 while (conn.responseCode in 300..399 && redirections < 5) {
                     val cible = conn.getHeaderField("Location") ?: throw Erreur("Téléchargement : redirection sans adresse.")
+                    urlCourante = validerUrlTelechargement(cible, base = urlCourante)
                     conn.disconnect()
-                    conn = (URL(cible).openConnection() as HttpURLConnection).apply {
+                    conn = (urlCourante.openConnection() as HttpURLConnection).apply {
                         connectTimeout = 15_000
                         readTimeout = 30_000
                         instanceFollowRedirects = false
@@ -245,9 +272,13 @@ object MiseAJour {
                 )
                 session.commit(retour.intentSender)
             }
-        } catch (e: IOException) {
+        } catch (e: CancellationException) {
             installateur.abandonSession(id)
-            throw Erreur("Installation impossible : ${e.message}")
+            throw e
+        } catch (e: Exception) {
+            installateur.abandonSession(id)
+            Log.w(TAG, "Échec de l'installation de la mise à jour", e)
+            throw Erreur("Installation impossible : ${e.message ?: "erreur inconnue"}")
         }
     }
 

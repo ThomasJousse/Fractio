@@ -1,5 +1,6 @@
 package fr.fractio.ui
 
+import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -52,6 +53,7 @@ import fr.fractio.core.FormateurStats
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.Sortie
 import fr.fractio.gps.PartageGpx
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -164,8 +166,15 @@ fun EcranJournal(modifier: Modifier = Modifier) {
                     aEnregistrerBoucle = null
                     if (favorite != null) {
                         scope.launch {
-                            depot.enregistrerBoucleFavorite(favorite)
-                            snackbar.showSnackbar("Boucle enregistrée hors-ligne.")
+                            try {
+                                depot.enregistrerBoucleFavorite(favorite)
+                                snackbar.showSnackbar("Boucle enregistrée hors-ligne.")
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w("FractioJournal", "Échec de l'enregistrement de la boucle favorite", e)
+                                snackbar.showSnackbar("Impossible d'enregistrer cette boucle.")
+                            }
                         }
                     }
                 },

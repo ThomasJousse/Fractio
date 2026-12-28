@@ -159,6 +159,7 @@ class Depot(
     private fun SeanceEntite.versSeance(): Seance? = try {
         Sauvegarde.jsonCompact.decodeFromString(Seance.serializer(), contenu)
     } catch (e: Exception) {
+        Log.w(TAG, "Séance illisible ($id)", e)
         null
     }
 

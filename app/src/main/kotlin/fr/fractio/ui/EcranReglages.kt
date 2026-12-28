@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -81,9 +82,12 @@ import fr.fractio.gps.CapteurGps
 import fr.fractio.maj.MiseAJour
 import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.LocalDate
 import java.util.Locale
 
@@ -490,8 +494,11 @@ private fun SectionSauvegarde() {
                     flux.use { it.write(texte.toByteArray()) }
                 }
                 "Sauvegarde enregistrée."
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                "Échec de l'export : ${e.message}"
+                Log.w(TAG_REGLAGES, "Échec de l'export de sauvegarde", e)
+                "Échec de l'export : impossible d'écrire le fichier."
             }
         }
     }
@@ -502,15 +509,23 @@ private fun SectionSauvegarde() {
                 val texte = withContext(Dispatchers.IO) {
                     val flux = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("Impossible d'ouvrir le fichier en lecture.")
-                    flux.use { it.readBytes().decodeToString() }
+                    flux.use { lireTexteBorne(it, TAILLE_MAX_IMPORT_OCTETS) }
                 }
                 val r = depot.importer(texte, reglages)
+                val infoBoucles = if (r.bouclesFavoritesAjoutees.isNotEmpty()) {
+                    ", ${r.bouclesFavoritesAjoutees.size} boucle(s) favorite(s) ajoutée(s)"
+                } else {
+                    ""
+                }
                 "Import réussi : ${r.seancesAjoutees} séance(s) ajoutée(s), ${r.seancesRemplacees} remplacée(s), " +
-                    "${r.sortiesAjoutees.size} sortie(s) ajoutée(s) au journal."
+                    "${r.sortiesAjoutees.size} sortie(s) ajoutée(s) au journal$infoBoucles."
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IllegalArgumentException) {
                 e.message
             } catch (e: Exception) {
-                "Échec de l'import : ${e.message}"
+                Log.w(TAG_REGLAGES, "Échec de l'import de sauvegarde", e)
+                "Échec de l'import : impossible de lire le fichier."
             }
         }
     }
@@ -579,10 +594,13 @@ private fun SectionMiseAJour() {
                                 etat = "Installation…"
                                 MiseAJour.installer(context, apk, v)
                             }
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (e: MiseAJour.Erreur) {
                             etat = e.message
                         } catch (e: Exception) {
-                            etat = "Pas de connexion à GitHub (${e.javaClass.simpleName})."
+                            Log.w(TAG_REGLAGES, "Erreur réseau lors de la mise à jour", e)
+                            etat = "Pas de connexion à GitHub : vérifie ta connexion internet."
                         } finally {
                             progression = null
                         }
@@ -626,5 +644,25 @@ fun ouvrir(context: Context, intent: Intent): Boolean = try {
     context.startActivity(intent)
     true
 } catch (e: Exception) {
+    Log.w(TAG_REGLAGES, "Impossible d'ouvrir l'écran système demandé.", e)
     false
+}
+
+private const val TAG_REGLAGES = "FractioReglagesUi"
+private const val TAILLE_MAX_IMPORT_OCTETS = 10 * 1024 * 1024
+
+internal fun lireTexteBorne(flux: InputStream, tailleMaxOctets: Int): String {
+    val tampon = ByteArray(16 * 1024)
+    val sortie = ByteArrayOutputStream()
+    var total = 0
+    while (true) {
+        val n = flux.read(tampon)
+        if (n < 0) break
+        total += n
+        if (total > tailleMaxOctets) {
+            throw IllegalArgumentException("Ce fichier est trop volumineux pour être une sauvegarde Fractio.")
+        }
+        sortie.write(tampon, 0, n)
+    }
+    return sortie.toString(Charsets.UTF_8.name())
 }
