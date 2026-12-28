@@ -225,8 +225,17 @@ class SortieService : Service() {
         if (!terminee) audioFin?.couper()
         jobFin = scope.launch {
             withContext(NonCancellable) {
-                val vueFinie = finaliserBilanSortie(a, terminee, appli.reglages, appli.depot)
-                SortieEnDirect.publier(vueFinie)
+                val finalisation = finaliserBilanSortie(a, terminee, appli.reglages, appli.depot)
+                SortieEnDirect.publier(finalisation.vueFinie)
+                if (idSession == sessionId) {
+                    synchroniserSanteConnectAutomatique(
+                        finalisation = finalisation,
+                        terminee = terminee,
+                        reglages = appli.reglages,
+                        syncSanteConnect = appli.syncSanteConnect,
+                        scope = appli.scopeAppli,
+                    )
+                }
                 if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             }
             if (idSession == sessionId) arreterService()

@@ -5,6 +5,8 @@ import android.os.SystemClock
 import android.util.Log
 import fr.fractio.donnees.Depot
 import fr.fractio.donnees.Reglages
+import fr.fractio.sante.ResultatSyncSanteConnect
+import fr.fractio.sante.SyncSanteConnect
 import fr.fractio.core.AnalyseurProgression
 import fr.fractio.core.Annonces
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
@@ -12,15 +14,21 @@ import fr.fractio.core.Programme
 import fr.fractio.core.Signal
 import fr.fractio.core.Sortie
 import fr.fractio.core.description
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
 
+private const val TAG_SORTIE = "FractioSortie"
 private const val TOLERANCE_MS = 1_500L
 private const val TOUR_ECRAN_ALLUME_MS = 250L
 private const val TOUR_ECRAN_ETEINT_MS = 2_000L
 private const val TOUR_ECRAN_ETEINT_REACTIF_MS = 10_000L
+internal const val DELAI_MAX_SYNC_SANTE_CONNECT_MS = 5_000L
 
 internal data class BilanSortie(
     val sortie: Sortie,
@@ -168,12 +176,18 @@ internal fun publierVueSortie(
     notifications.mettreAJour(a, etat)
 }
 
+internal data class ResultatFinalisationSortie(
+    val sortie: Sortie,
+    val vueFinie: SortieEnDirect.Vue.Finie,
+    val enregistree: Boolean,
+)
+
 internal suspend fun finaliserBilanSortie(
     a: SortieActive,
     terminee: Boolean,
     reglages: Reglages,
     depot: Depot,
-): SortieEnDirect.Vue.Finie {
+): ResultatFinalisationSortie {
     if (a.avecGuidageGps) reglages.calibrerVitesses(a.calibration.vitessesObservees())
     val bilan = construireBilanSortie(a, terminee)
     reglages.sortieEnCours = null
@@ -185,8 +199,74 @@ internal suspend fun finaliserBilanSortie(
         depot.ajouterSortie(bilan.sortie)
         true
     } catch (e: Exception) {
-        Log.e("FractioSortie", "Échec de l'enregistrement de la sortie", e)
+        Log.e(TAG_SORTIE, "Échec de l'enregistrement de la sortie", e)
         false
     }
-    return if (enregistree) bilan.vueFinie else bilan.vueFinie.copy(sortieId = null)
+    val vueFinie = if (enregistree) bilan.vueFinie else bilan.vueFinie.copy(sortieId = null)
+    return ResultatFinalisationSortie(sortie = bilan.sortie, vueFinie = vueFinie, enregistree = enregistree)
+}
+
+/**
+ * Envoie automatiquement une sortie réellement terminée vers Santé Connect si le réglage est actif.
+ * Exécuté avec un court délai plafond pour ne jamais bloquer la fermeture de [SortieService].
+ */
+internal suspend fun synchroniserSanteConnectAutomatique(
+    finalisation: ResultatFinalisationSortie,
+    terminee: Boolean,
+    reglages: Reglages,
+    syncSanteConnect: SyncSanteConnect,
+    scope: CoroutineScope,
+    delaiMaxMs: Long = DELAI_MAX_SYNC_SANTE_CONNECT_MS,
+): ResultatSyncSanteConnect? {
+    if (!finalisation.enregistree || !terminee || finalisation.sortie.dureeSecondes <= 0) {
+        return null
+    }
+    if (!reglages.syncSanteConnectActive.value) return null
+
+    val reponse = CompletableDeferred<ResultatSyncSanteConnect?>()
+    val tache = scope.launch(Dispatchers.IO) {
+        val resultat = try {
+            syncSanteConnect.envoyerSortie(finalisation.sortie)
+        } catch (e: CancellationException) {
+            reponse.complete(null)
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG_SORTIE, "Erreur inattendue lors de l'envoi automatique Santé Connect (${e::class.simpleName})")
+            null
+        }
+        reponse.complete(resultat)
+    }
+
+    val termineAvantDelai = try {
+        withTimeoutOrNull(delaiMaxMs) {
+            reponse.await()
+            true
+        } ?: false
+    } catch (e: CancellationException) {
+        tache.cancel()
+        throw e
+    }
+    if (!termineAvantDelai) {
+        tache.cancel()
+        Log.w(TAG_SORTIE, "Envoi automatique Santé Connect interrompu après délai maximal.")
+        return null
+    }
+    val resultat = reponse.await()
+    if (resultat != null) journaliserResultatSyncSanteConnect(resultat)
+    return resultat
+}
+
+private fun journaliserResultatSyncSanteConnect(resultat: ResultatSyncSanteConnect) {
+    when (resultat) {
+        is ResultatSyncSanteConnect.Envoye -> Unit
+        ResultatSyncSanteConnect.DureeInvalide -> Unit
+        ResultatSyncSanteConnect.Indisponible ->
+            Log.w(TAG_SORTIE, "Envoi automatique Santé Connect ignoré : indisponible.")
+        ResultatSyncSanteConnect.MiseAJourRequise ->
+            Log.w(TAG_SORTIE, "Envoi automatique Santé Connect ignoré : mise à jour requise.")
+        ResultatSyncSanteConnect.PermissionManquante ->
+            Log.w(TAG_SORTIE, "Envoi automatique Santé Connect ignoré : autorisation manquante.")
+        is ResultatSyncSanteConnect.Erreur ->
+            Log.w(TAG_SORTIE, "Envoi automatique Santé Connect échoué : ${resultat.message}")
+    }
 }

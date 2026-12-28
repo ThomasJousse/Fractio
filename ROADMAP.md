@@ -17,8 +17,8 @@
 - [x] Ajouter le bouton « Envoyer vers Santé Connect » dans la fiche dépliée d'une sortie (`EcranJournal.kt`, `JournalLigne.kt`, `JournalDetailsSortie.kt`) pour toute sortie de durée > 0, avec état de chargement anti-double-clic et retour visuel clair
 
 ## Lot 4 — Déclencher l'envoi automatique en fin de sortie terminée et vérifier la release
-- [ ] Déclencher l'envoi Santé Connect automatiquement uniquement pour les sorties réellement terminées (`terminee == true` et `dureeSecondes > 0`) quand le réglage est activé, après sauvegarde réussie et affichage de l'écran de fin, avant la fermeture de `SortieService` avec court délai plafond non bloquant (`SortieExecution.kt`, `SortieService.kt`)
-- [ ] Ajouter les tests de non-régression dans `SortieServiceTest.kt` (sortie terminée vs sortie arrêtée, tolérance aux erreurs) et valider la chaîne complète (`:core:test`, `:app:testDebugUnitTest`, `:app:lintRelease`, `:app:assembleRelease`)
+- [x] Déclencher l'envoi Santé Connect automatiquement uniquement pour les sorties réellement terminées (`terminee == true` et `dureeSecondes > 0`) quand le réglage est activé, après sauvegarde réussie et affichage de l'écran de fin, avant la fermeture de `SortieService` avec court délai plafond non bloquant (`SortieExecution.kt`, `SortieService.kt`)
+- [x] Ajouter les tests de non-régression dans `SortieServiceTest.kt` (sortie terminée vs sortie arrêtée, tolérance aux erreurs) et valider la chaîne complète (`:core:test`, `:app:testDebugUnitTest`, `:app:lintRelease`, `:app:assembleRelease`)
 
 ## Lot 5 — Fiabiliser la fin de sortie, le démarrage GPS et le refus de localisation
 - [ ] Enregistrer la sortie au journal sur `appli.scopeAppli` avec gestion d'erreur et n'effacer `sortieEnCours` qu'une fois l'écriture réussie (`SortieService.kt`)
