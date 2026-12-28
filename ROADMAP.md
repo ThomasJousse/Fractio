@@ -17,8 +17,8 @@
 - [x] Ajouter les tests unitaires dédiés dans `NettoyageInstructionsGpsTest.kt` (deux ronds-points rapprochés < 60 m) et `RondsPointsGuidageTest.kt` (coordonnées OSRM partielles/invalides)
 
 ## Lot 4 — Alléger les écrans Journal et Réglages
-- [ ] Découper `JournalBilanGlobal.kt` (431 lignes) et `EcranJournal.kt` (325 lignes) en sous-fichiers courts (< 300 lignes) et cohérents par responsabilité, sans aucun changement fonctionnel ni visuel
-- [ ] Découper `ReglagesGpsAudio.kt` (352 lignes) et `ReglagesSauvegardeMaj.kt` (303 lignes) en sous-fichiers courts (< 300 lignes) par section, en conservant strictement les mêmes comportements et tests au vert
+- [x] Découper `JournalBilanGlobal.kt` (431 lignes) et `EcranJournal.kt` (325 lignes) en sous-fichiers courts (< 300 lignes) et cohérents par responsabilité, sans aucun changement fonctionnel ni visuel
+- [x] Découper `ReglagesGpsAudio.kt` (352 lignes) et `ReglagesSauvegardeMaj.kt` (303 lignes) en sous-fichiers courts (< 300 lignes) par section, en conservant strictement les mêmes comportements et tests au vert
 
 ## Lot 5 — Alléger le moteur de sortie et le routage GPS
 - [ ] Découper `SortieService.kt` et `SortieExecution.kt` pour passer chaque fichier sous 300 lignes tout en préservant l'ensemble des garanties de cycle de vie, audio, reprise et Santé Connect
