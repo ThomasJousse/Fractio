@@ -63,6 +63,16 @@ class StatsSortieTest {
     }
 
     @Test
+    fun `pourcentageAccompli reflete la duree reelle meme pour une sortie validee en avance`() {
+        assertEquals(100, FormateurStats.pourcentageAccompli(dureeSecondes = 1200, dureePrevueSecondes = 1200, terminee = true))
+        assertEquals(60, FormateurStats.pourcentageAccompli(dureeSecondes = 720, dureePrevueSecondes = 1200, terminee = true))
+        assertEquals(45, FormateurStats.pourcentageAccompli(dureeSecondes = 540, dureePrevueSecondes = 1200, terminee = false))
+        assertEquals(100, FormateurStats.pourcentageAccompli(dureeSecondes = 1500, dureePrevueSecondes = 1200, terminee = true))
+        assertEquals(100, FormateurStats.pourcentageAccompli(dureeSecondes = 600, dureePrevueSecondes = 0, terminee = true))
+        assertEquals(0, FormateurStats.pourcentageAccompli(dureeSecondes = 600, dureePrevueSecondes = 0, terminee = false))
+    }
+
+    @Test
     fun `stats avec gps calculent splits denivele pointe vitesse par allure et trace`() {
         val programme = Programme(seance.miseAPlat())
         val acc = AccumulateurStatsSortie(programme, avecGuidageGps = true)

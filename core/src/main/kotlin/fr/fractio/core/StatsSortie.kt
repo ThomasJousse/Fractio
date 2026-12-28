@@ -103,8 +103,7 @@ object FormateurStats {
     }
 
     fun pourcentageAccompli(dureeSecondes: Int, dureePrevueSecondes: Int, terminee: Boolean): Int {
-        if (terminee) return 100
-        if (dureePrevueSecondes <= 0) return 0
+        if (dureePrevueSecondes <= 0) return if (terminee) 100 else 0
         return ((dureeSecondes.toDouble() / dureePrevueSecondes) * 100.0).roundToInt().coerceIn(0, 100)
     }
 
