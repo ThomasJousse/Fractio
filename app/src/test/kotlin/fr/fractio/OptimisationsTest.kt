@@ -162,7 +162,11 @@ class OptimisationsTest {
 
         // Simule un nouveau Depot (comme après redémarrage du processus)
         val nouveauDepot = Depot(appli)
-        val relue = nouveauDepot.seance(adaptee.id)
+        val relue = try {
+            nouveauDepot.seance(adaptee.id)
+        } finally {
+            nouveauDepot.fermer()
+        }
         assertEquals(adaptee, relue)
 
         val parcours = ParcoursBoucle(

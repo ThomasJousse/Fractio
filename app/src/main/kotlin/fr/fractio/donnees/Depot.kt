@@ -125,6 +125,9 @@ class Depot(
 
     suspend fun supprimerBoucleFavorite(id: String) = boucleDao.supprimer(id)
 
+    /** Ferme la base Room (utilisé lors de la destruction de l'application en test). */
+    fun fermer() = base.close()
+
     suspend fun exporter(reglages: Reglages? = null): String = Sauvegarde.ecrire(
         FichierSauvegarde(
             exporteLeEpochMs = System.currentTimeMillis(),

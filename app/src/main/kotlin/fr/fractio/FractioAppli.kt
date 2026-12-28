@@ -5,7 +5,10 @@ import fr.fractio.donnees.Depot
 import fr.fractio.donnees.Reglages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 class FractioAppli : Application() {
     lateinit var depot: Depot
@@ -20,6 +23,16 @@ class FractioAppli : Application() {
         super.onCreate()
         reglages = Reglages(this)
         depot = Depot(this, scopeAppli)
+    }
+
+    override fun onTerminate() {
+        super.onTerminate()
+        val job = scopeAppli.coroutineContext[Job]
+        job?.cancel()
+        if (job != null) {
+            runBlocking { withTimeoutOrNull(2_000) { job.join() } }
+        }
+        depot.fermer()
     }
 }
 
