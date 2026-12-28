@@ -45,6 +45,24 @@ class StatsSortieTest {
     }
 
     @Test
+    fun `stats validees de maniere anticipee conservent la duree reelle les etapes et les allures`() {
+        val programme = Programme(seance.miseAPlat())
+        val acc = AccumulateurStatsSortie(programme, avecGuidageGps = false)
+        val statsCompletes = acc.construire(dureeCourueSecondes = programme.dureeSeanceSecondes, terminee = true)
+        // 300 s footing (échauffement) + 60 s vite + 30 s marche = 390 s
+        val statsAnticipees = acc.construire(dureeCourueSecondes = 390, terminee = true, anticipee = true)
+
+        assertEquals(programme.dureeSeanceSecondes, statsAnticipees.dureePrevueSecondes)
+        assertEquals(2, statsAnticipees.etapesTerminees)
+        assertEquals(programme.etapes.size, statsAnticipees.etapesTotales)
+        val parAllure = statsAnticipees.parAllure.associateBy { it.allure }
+        assertEquals(300, parAllure.getValue(Allure.FOOTING).dureeSecondes)
+        assertEquals(60, parAllure.getValue(Allure.VITE).dureeSecondes)
+        assertEquals(30, parAllure.getValue(Allure.MARCHE).dureeSecondes)
+        assertTrue((statsAnticipees.caloriesEstimees ?: 0) < (statsCompletes.caloriesEstimees ?: 0))
+    }
+
+    @Test
     fun `stats avec gps calculent splits denivele pointe vitesse par allure et trace`() {
         val programme = Programme(seance.miseAPlat())
         val acc = AccumulateurStatsSortie(programme, avecGuidageGps = true)

@@ -11,11 +11,14 @@ import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import fr.fractio.appli
+import fr.fractio.core.Annonces
+import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.GuidageGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.Programme
 import fr.fractio.core.Seance
 import fr.fractio.core.miseAPlat
+import fr.fractio.sante.ResultatSyncSanteConnect
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +108,23 @@ class SortieService : Service() {
             ACTION_ARRETER -> {
                 when {
                     active != null -> terminer(terminee = false)
+                    enDemarrage -> arretDemande = true
+                    else -> stopSelf()
+                }
+            }
+            ACTION_TERMINER_VALIDEE -> {
+                val a = active
+                when {
+                    a != null -> {
+                        val ecouleMs = ecouleDepuisDepart(a)
+                        val etat = a.programme.etatA(ecouleMs)
+                        val dureeReelle = ((ecouleMs - COMPTE_A_REBOURS_SECONDES * 1000L) / 1000).toInt()
+                        if (etat is Programme.Etat.CompteARebours || dureeReelle <= 0) {
+                            terminer(terminee = false)
+                        } else {
+                            terminer(terminee = true, anticipee = true)
+                        }
+                    }
                     enDemarrage -> arretDemande = true
                     else -> stopSelf()
                 }
@@ -214,17 +234,17 @@ class SortieService : Service() {
         if (guidage != null) gpsControleur.demarrer(a, guidage)
     }
 
-    /** Fin normale ou arrêt volontaire : on note la sortie au journal et on calibre les vitesses. */
-    private fun terminer(terminee: Boolean) {
+    /** Fin normale, fin anticipée validée ou arrêt sans validation : on note au journal et on calibre les vitesses. */
+    private fun terminer(terminee: Boolean, anticipee: Boolean = false) {
         val a = active ?: return
         active = null
         boucle?.cancel()
         gpsControleur.arreter()
         val idSession = sessionId
         val audioFin = lecteur
-        if (!terminee) audioFin?.couper()
+        if (!terminee || anticipee) audioFin?.couper()
         val tacheFinalisation = appli.scopeAppli.async {
-            finaliserBilanSortie(a, terminee, appli.reglages, appli.depot).also { res ->
+            finaliserBilanSortie(a, terminee, appli.reglages, appli.depot, anticipee = anticipee).also { res ->
                 if ((instance === this@SortieService && idSession == sessionId) || instance == null) {
                     SortieEnDirect.publier(res.vueFinie)
                 }
@@ -232,14 +252,28 @@ class SortieService : Service() {
         }
         jobFin = scope.launch {
             val finalisation = tacheFinalisation.await()
-            if (idSession == sessionId) {
-                synchroniserSanteConnectAutomatique(
-                    finalisation = finalisation,
-                    terminee = terminee,
-                    reglages = appli.reglages,
-                    syncSanteConnect = appli.syncSanteConnect,
-                    scope = appli.scopeAppli,
-                )
+            if (anticipee && terminee && idSession == sessionId && !detecteur.enAppel() && finalisation.sortie.dureeSecondes > 0) {
+                audioFin?.dire(Annonces.fin(finalisation.sortie.dureeSecondes))
+            }
+            if (idSession == sessionId && finalisation.vueFinie.etatSanteConnect is SortieEnDirect.EtatSyncFinSortie.EnCours) {
+                var etatFinal: SortieEnDirect.EtatSyncFinSortie = SortieEnDirect.EtatSyncFinSortie.Echec(null)
+                try {
+                    val resultatSync = synchroniserSanteConnectAutomatique(
+                        finalisation = finalisation,
+                        terminee = terminee,
+                        reglages = appli.reglages,
+                        syncSanteConnect = appli.syncSanteConnect,
+                        scope = appli.scopeAppli,
+                    )
+                    etatFinal = when (resultatSync) {
+                        is ResultatSyncSanteConnect.Envoye ->
+                            SortieEnDirect.EtatSyncFinSortie.Envoyee(resultatSync.avecDistance)
+                        else ->
+                            SortieEnDirect.EtatSyncFinSortie.Echec(resultatSync)
+                    }
+                } finally {
+                    SortieEnDirect.mettreAJourSanteConnect(finalisation.sortie.id, etatFinal)
+                }
             }
             if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             if (idSession == sessionId) arreterService()
@@ -279,6 +313,7 @@ class SortieService : Service() {
 
         private const val ACTION_DEMARRER = "fr.fractio.DEMARRER"
         private const val ACTION_ARRETER = "fr.fractio.ARRETER"
+        private const val ACTION_TERMINER_VALIDEE = "fr.fractio.TERMINER_VALIDEE"
         private const val EXTRA_SEANCE = "seance"
 
         fun demarrer(context: Context, seanceId: String, parcours: ParcoursBoucle? = null) {
@@ -291,6 +326,10 @@ class SortieService : Service() {
 
         fun arreter(context: Context) {
             context.startService(Intent(context, SortieService::class.java).setAction(ACTION_ARRETER))
+        }
+
+        fun terminerEtValider(context: Context) {
+            context.startService(Intent(context, SortieService::class.java).setAction(ACTION_TERMINER_VALIDEE))
         }
 
         /** Réveille immédiatement la boucle du chrono (ex. retour sur l'écran de sortie). */

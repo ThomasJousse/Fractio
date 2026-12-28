@@ -226,13 +226,15 @@ class AccumulateurStatsSortie(
         terminee: Boolean,
         distanceFinaleMetres: Int? = null,
         parcoursGuide: ParcoursBoucle? = null,
+        anticipee: Boolean = false,
     ): StatsSortie {
-        val dureeEffective = if (terminee) programme.dureeSeanceSecondes else dureeCourueSecondes.coerceIn(0, programme.dureeSeanceSecondes)
+        val complete = terminee && !anticipee
+        val dureeEffective = if (complete) programme.dureeSeanceSecondes else dureeCourueSecondes.coerceIn(0, programme.dureeSeanceSecondes)
 
         val tempsProgrammeParAllure = LinkedHashMap<Allure, Int>()
         var etapesTerminees = 0
         for (e in programme.etapes) {
-            if (terminee || dureeEffective >= e.finSecondes) {
+            if (complete || dureeEffective >= e.finSecondes) {
                 etapesTerminees++
                 tempsProgrammeParAllure[e.allure] = (tempsProgrammeParAllure[e.allure] ?: 0) + e.dureeSecondes
             } else if (dureeEffective > e.debutSecondes) {

@@ -3,6 +3,8 @@ package fr.fractio
 import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
+import androidx.health.connect.client.records.DistanceRecord
+import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.Record
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,6 +12,7 @@ import fr.fractio.core.Allure
 import fr.fractio.core.Bloc
 import fr.fractio.core.DirectionVirage
 import fr.fractio.core.Etape
+import fr.fractio.core.GeometrieGps
 import fr.fractio.core.InstructionGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
@@ -21,6 +24,7 @@ import fr.fractio.core.miseAPlat
 import fr.fractio.donnees.Reglages
 import fr.fractio.sante.ConvertisseurSanteConnect
 import fr.fractio.sante.PasserelleSanteConnect
+import fr.fractio.sante.ResultatSyncSanteConnect
 import fr.fractio.sante.StatutSdkSanteConnect
 import fr.fractio.sante.SyncSanteConnect
 import fr.fractio.sortie.RepriseSortie
@@ -485,5 +489,156 @@ class SortieServiceTest {
         appli.reglages.parcoursADemarrer = parcours
         SortieService.demarrer(appli, seance.id, parcours = null)
         assertNull(appli.reglages.parcoursADemarrer)
+    }
+
+    @Test
+    fun `fin anticipee validee enregistre duree reelle progression et synchronise Sante Connect`() {
+        val passerelle = FaussePasserelleSanteConnect()
+        var etatPendantEnvoi: SortieEnDirect.EtatSyncFinSortie? = null
+        passerelle.avantInsertion = {
+            etatPendantEnvoi = (SortieEnDirect.vue.value as? SortieEnDirect.Vue.Finie)?.etatSanteConnect
+        }
+        appli.syncSanteConnect = SyncSanteConnect(passerelle)
+        appli.reglages.changerSyncSanteConnectActive(true)
+        appli.reglages.basculerSeanceProgramme(seance.id, faiteParJournal = true)
+        assertTrue(seance.id in appli.reglages.seancesDecochees.value)
+
+        val controller = demarrer()
+        attendreEnCours()
+        val etat = SortieEnDirect.vue.value as SortieEnDirect.Vue.EnCours
+        val restantAvantDepart = (etat.etat as? fr.fractio.core.Programme.Etat.CompteARebours)?.restantMs ?: 0L
+        avancer(((restantAvantDepart / 1000).toInt() + 7))
+
+        SortieService.terminerEtValider(appli)
+        controller.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        val sorties = attendreJournal()
+        attendreServiceArrete(controller)
+
+        assertEquals(1, sorties.size)
+        val sortie = sorties[0]
+        assertTrue(sortie.terminee)
+        assertTrue("duree=${sortie.dureeSecondes}", sortie.dureeSecondes in 6..8)
+        assertNull(sortie.etapeAtteinte)
+        assertEquals(1, sortie.stats?.etapesTerminees)
+        assertEquals(4, sortie.stats?.etapesTotales)
+        assertEquals(20, sortie.stats?.dureePrevueSecondes)
+        assertFalse("Une sortie validée en avance doit compter pour la progression", seance.id in appli.reglages.seancesDecochees.value)
+        assertNull(appli.reglages.sortieEnCours)
+
+        assertEquals(1, passerelle.appelsInsertion)
+        val exercice = passerelle.enregistrementsRecus.filterIsInstance<ExerciseSessionRecord>().single()
+        assertEquals(ConvertisseurSanteConnect.idClientSortie(sortie.id), exercice.metadata.clientRecordId)
+        assertEquals(
+            sortie.dureeSecondes.toLong(),
+            Duration.between(exercice.startTime, exercice.endTime).seconds,
+        )
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.EnCours, etatPendantEnvoi)
+        val vue = SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.Envoyee(avecDistance = false), vue.etatSanteConnect)
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+    }
+
+    @Test
+    fun `fin anticipee validee preserve la distance GPS reelle et l envoie vers Sante Connect`() = runBlocking {
+        val reprise = RepriseSortie(
+            seance = seance,
+            departElapsedMs = SystemClock.elapsedRealtime() - 22_000L, // 10 s compte à rebours + 12 s de course
+            debutEpochMs = 1_765_000_500_000L,
+            parcours = ParcoursBoucle(
+                depart = PointGps(48.8566, 2.3522),
+                points = listOf(PointGps(48.8566, 2.3522), PointGps(48.8600, 2.3560)),
+                distanceTotaleMetres = 2000,
+                instructions = emptyList(),
+            ),
+        )
+        val active = creerSortieActive(reprise, Programme(seance.miseAPlat()), guidage = null)
+        // 12 s de course réaliste à 3 m/s (~10,8 km/h) = ~36 m
+        var pos = PointGps(48.8566, 2.3522)
+        for (sec in 0..12 step 2) {
+            if (sec > 0) pos = GeometrieGps.deplacer(pos, 6.0, 45.0)
+            val allure = if (sec < 5) Allure.VITE else Allure.MARCHE
+            active.stats.enregistrerPoint(pos, 5f, 50.0, 10_000L + sec * 1_000L, sec.toDouble(), allure)
+        }
+        val distanceAttendue = active.stats.distanceParcourueMetres
+        assertTrue("distance GPS attendue > 0, reçu $distanceAttendue", distanceAttendue in 30..45)
+
+        appli.reglages.changerSyncSanteConnectActive(true)
+        val passerelle = FaussePasserelleSanteConnect()
+        val sync = SyncSanteConnect(passerelle)
+        val res = finaliserBilanSortie(
+            a = active,
+            terminee = true,
+            reglages = appli.reglages,
+            depot = appli.depot,
+            anticipee = true,
+            enregistrerSortie = {},
+        )
+        assertTrue(res.enregistree)
+        assertTrue(res.sortie.terminee)
+        assertTrue("duree=${res.sortie.dureeSecondes}", res.sortie.dureeSecondes in 11..13)
+        assertEquals(distanceAttendue, res.sortie.distanceMetres)
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.EnCours, res.vueFinie.etatSanteConnect)
+
+        val resultatSync = synchroniserSanteConnectAutomatique(
+            finalisation = res,
+            terminee = true,
+            reglages = appli.reglages,
+            syncSanteConnect = sync,
+            scope = this,
+        )
+        assertEquals(ResultatSyncSanteConnect.Envoye(avecDistance = true), resultatSync)
+        val recDistance = passerelle.enregistrementsRecus.filterIsInstance<DistanceRecord>().single()
+        assertEquals(distanceAttendue.toDouble(), recDistance.distance.inMeters, 0.01)
+    }
+
+    @Test
+    fun `fin anticipee validee avec erreur Sante Connect garde la sortie et affiche echec discret`() {
+        val passerelle = FaussePasserelleSanteConnect(statut = StatutSdkSanteConnect.DISPONIBLE, permissions = emptySet())
+        appli.syncSanteConnect = SyncSanteConnect(passerelle)
+        appli.reglages.changerSyncSanteConnectActive(true)
+
+        val controller = demarrer()
+        attendreEnCours()
+        val etat = SortieEnDirect.vue.value as SortieEnDirect.Vue.EnCours
+        val restantAvantDepart = (etat.etat as? fr.fractio.core.Programme.Etat.CompteARebours)?.restantMs ?: 0L
+        avancer(((restantAvantDepart / 1000).toInt() + 7))
+
+        SortieService.terminerEtValider(appli)
+        controller.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        val sorties = attendreJournal()
+        attendreServiceArrete(controller)
+
+        assertEquals(1, sorties.size)
+        assertTrue(sorties[0].terminee)
+        val vue = SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
+        assertEquals(
+            SortieEnDirect.EtatSyncFinSortie.Echec(ResultatSyncSanteConnect.PermissionManquante),
+            vue.etatSanteConnect,
+        )
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+    }
+
+    @Test
+    fun `terminerEtValider pendant le compte a rebours bascule en arret sans validation`() {
+        val passerelle = FaussePasserelleSanteConnect()
+        appli.syncSanteConnect = SyncSanteConnect(passerelle)
+        appli.reglages.changerSyncSanteConnectActive(true)
+
+        val controller = demarrer()
+        attendreEnCours()
+        val etat = SortieEnDirect.vue.value as SortieEnDirect.Vue.EnCours
+        assertTrue(etat.etat is fr.fractio.core.Programme.Etat.CompteARebours)
+
+        SortieService.terminerEtValider(appli)
+        controller.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        val sorties = attendreJournal()
+        attendreServiceArrete(controller)
+
+        assertEquals(1, sorties.size)
+        assertFalse(sorties[0].terminee)
+        assertEquals("Avant le départ", sorties[0].etapeAtteinte)
+        assertEquals(0, passerelle.appelsInsertion)
+        val vue = SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.NonApplicable, vue.etatSanteConnect)
     }
 }

@@ -111,13 +111,20 @@ internal fun jouerSignalSortie(lecteur: LecteurAudio?, signal: Signal) {
     }
 }
 
-internal fun construireBilanSortie(a: SortieActive, terminee: Boolean): BilanSortie {
+internal fun construireBilanSortie(
+    a: SortieActive,
+    terminee: Boolean,
+    anticipee: Boolean = false,
+): BilanSortie {
     val t = ecouleDepuisDepart(a)
     val etat = a.programme.etatA(t)
-    val dureeSecondes = if (terminee) {
+    val dureeReelleSecondes = ((t - COMPTE_A_REBOURS_SECONDES * 1000L) / 1000).toInt()
+        .coerceIn(0, a.programme.dureeSeanceSecondes)
+    val estValidationAnticipee = terminee && anticipee && dureeReelleSecondes < a.programme.dureeSeanceSecondes
+    val dureeSecondes = if (terminee && !estValidationAnticipee) {
         a.programme.dureeSeanceSecondes
     } else {
-        ((t - COMPTE_A_REBOURS_SECONDES * 1000L) / 1000).toInt().coerceIn(0, a.programme.dureeSeanceSecondes)
+        dureeReelleSecondes
     }
     val etapeAtteinte = if (terminee) {
         null
@@ -129,7 +136,13 @@ internal fun construireBilanSortie(a: SortieActive, terminee: Boolean): BilanSor
         }
     }
     val distanceMetres = a.stats.distanceParcourueMetres.takeIf { it > 0 }
-    val statsSortie = a.stats.construire(dureeSecondes, terminee, distanceMetres, parcoursGuide = a.parcoursActif)
+    val statsSortie = a.stats.construire(
+        dureeCourueSecondes = dureeSecondes,
+        terminee = terminee,
+        distanceFinaleMetres = distanceMetres,
+        parcoursGuide = a.parcoursActif,
+        anticipee = estValidationAnticipee,
+    )
     val seanceOriginaleId = AnalyseurProgression.idSeanceOriginale(a.seance.id)
     val sortie = Sortie(
         debutEpochMs = a.debutEpochMs,
@@ -188,9 +201,10 @@ internal suspend fun finaliserBilanSortie(
     terminee: Boolean,
     reglages: Reglages,
     depot: Depot,
+    anticipee: Boolean = false,
     enregistrerSortie: suspend (Sortie) -> Unit = depot::ajouterSortie,
 ): ResultatFinalisationSortie {
-    val bilan = construireBilanSortie(a, terminee)
+    val bilan = construireBilanSortie(a, terminee, anticipee = anticipee)
     val enregistree = try {
         enregistrerSortie(bilan.sortie)
         true
@@ -208,7 +222,18 @@ internal suspend fun finaliserBilanSortie(
             if (a.seance.id != bilan.seanceOriginaleId) reglages.reinitialiserDecoche(a.seance.id)
         }
     }
-    val vueFinie = if (enregistree) bilan.vueFinie else bilan.vueFinie.copy(sortieId = null)
+    val syncPrevue = enregistree && terminee && bilan.sortie.dureeSecondes > 0 && reglages.syncSanteConnectActive.value
+    val vueFinie = if (enregistree) {
+        bilan.vueFinie.copy(
+            etatSanteConnect = if (syncPrevue) {
+                SortieEnDirect.EtatSyncFinSortie.EnCours
+            } else {
+                SortieEnDirect.EtatSyncFinSortie.NonApplicable
+            },
+        )
+    } else {
+        bilan.vueFinie.copy(sortieId = null, etatSanteConnect = SortieEnDirect.EtatSyncFinSortie.NonApplicable)
+    }
     return ResultatFinalisationSortie(sortie = bilan.sortie, vueFinie = vueFinie, enregistree = enregistree)
 }
 

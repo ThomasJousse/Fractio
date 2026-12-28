@@ -3,6 +3,7 @@ package fr.fractio.sortie
 import fr.fractio.core.EtapePlanifiee
 import fr.fractio.core.EtatGuidage
 import fr.fractio.core.Programme
+import fr.fractio.sante.ResultatSyncSanteConnect
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +13,14 @@ import kotlinx.coroutines.flow.asStateFlow
  * l'écran ne fait que regarder.
  */
 object SortieEnDirect {
+
+    /** État discret de la synchronisation automatique vers Santé Connect sur l'écran de fin. */
+    sealed interface EtatSyncFinSortie {
+        data object NonApplicable : EtatSyncFinSortie
+        data object EnCours : EtatSyncFinSortie
+        data class Envoyee(val avecDistance: Boolean) : EtatSyncFinSortie
+        data class Echec(val resultat: ResultatSyncSanteConnect?) : EtatSyncFinSortie
+    }
 
     sealed interface Vue {
         data object Aucune : Vue
@@ -34,6 +43,7 @@ object SortieEnDirect {
             val etapeAtteinte: String?,
             val distanceMetres: Int? = null,
             val sortieId: String? = null,
+            val etatSanteConnect: EtatSyncFinSortie = EtatSyncFinSortie.NonApplicable,
         ) : Vue
     }
 
@@ -42,6 +52,14 @@ object SortieEnDirect {
 
     internal fun publier(vue: Vue) {
         _vue.value = vue
+    }
+
+    /** Met à jour l'état Santé Connect uniquement si l'écran de fin correspond encore à [sortieId]. */
+    internal fun mettreAJourSanteConnect(sortieId: String, etat: EtatSyncFinSortie) {
+        val courante = _vue.value
+        if (courante is Vue.Finie && courante.sortieId == sortieId) {
+            _vue.value = courante.copy(etatSanteConnect = etat)
+        }
     }
 
     /** L'écran de fin a été vu : on revient à la liste. */

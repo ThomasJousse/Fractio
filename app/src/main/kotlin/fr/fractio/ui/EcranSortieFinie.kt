@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import fr.fractio.appli
 import fr.fractio.core.Duree
 import fr.fractio.core.GeometrieGps
+import fr.fractio.sante.ResultatSyncSanteConnect
 import fr.fractio.sortie.SortieEnDirect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -99,6 +101,10 @@ internal fun FinieSortie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text("Notée au journal.", color = Washi.sumiDoux)
+            RetourSyncSanteConnectFinSortie(
+                etat = vue.etatSanteConnect,
+                avaitDistance = vue.distanceMetres != null,
+            )
             if (vue.sortieId != null) {
                 Spacer(Modifier.height(18.dp))
                 Surface(
@@ -166,6 +172,60 @@ internal fun FinieSortie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
                     Modifier.padding(horizontal = 24.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun RetourSyncSanteConnectFinSortie(
+    etat: SortieEnDirect.EtatSyncFinSortie,
+    avaitDistance: Boolean,
+) {
+    when (etat) {
+        SortieEnDirect.EtatSyncFinSortie.NonApplicable -> Unit
+        SortieEnDirect.EtatSyncFinSortie.EnCours -> {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = Washi.sumiDoux,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Envoi vers Santé Connect…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Washi.sumiDoux,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        is SortieEnDirect.EtatSyncFinSortie.Envoyee -> {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                messageResultatSanteConnect(
+                    resultat = ResultatSyncSanteConnect.Envoye(etat.avecDistance),
+                    avaitDistance = avaitDistance,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = Washi.matchaFonce,
+                textAlign = TextAlign.Center,
+            )
+        }
+        is SortieEnDirect.EtatSyncFinSortie.Echec -> {
+            Spacer(Modifier.height(6.dp))
+            val texte = etat.resultat?.let {
+                messageResultatSanteConnect(resultat = it, avaitDistance = avaitDistance)
+            } ?: "Envoi vers Santé Connect non confirmé. Tu peux réessayer depuis le Journal."
+            Text(
+                texte,
+                style = MaterialTheme.typography.bodySmall,
+                color = Washi.sangoFonce,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

@@ -54,10 +54,17 @@ import fr.fractio.sortie.SortieService
  * de verrouillage ; l'écran s'éteint normalement.
  */
 @Composable
-fun EcranSortie(vue: SortieEnDirect.Vue, onFermer: () -> Unit) {
+fun EcranSortie(
+    vue: SortieEnDirect.Vue,
+    onFermer: () -> Unit,
+    onTerminerEtValider: (() -> Unit)? = null,
+    onArreterSansValider: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val activite = context as? Activity
     val retour = compteurRetours()
+    val actionArreter = onArreterSansValider ?: { SortieService.arreter(context) }
+    val actionTerminerValider = onTerminerEtValider ?: { SortieService.terminerEtValider(context) }
 
     LaunchedEffect(retour) { SortieService.reveiller() }
 
@@ -74,8 +81,12 @@ fun EcranSortie(vue: SortieEnDirect.Vue, onFermer: () -> Unit) {
     CompositionLocalProvider(LocalContentColor provides Washi.sumi) {
         when (vue) {
             is SortieEnDirect.Vue.Aucune -> Unit
-            is SortieEnDirect.Vue.Preparation -> Preparation(vue.nomSeance) { SortieService.arreter(context) }
-            is SortieEnDirect.Vue.EnCours -> EnCours(vue) { SortieService.arreter(context) }
+            is SortieEnDirect.Vue.Preparation -> Preparation(vue.nomSeance, actionArreter)
+            is SortieEnDirect.Vue.EnCours -> EnCours(
+                vue = vue,
+                onTerminerEtValider = actionTerminerValider,
+                onArreterSansValider = actionArreter,
+            )
             is SortieEnDirect.Vue.Finie -> FinieSortie(vue, onFermer)
         }
     }
@@ -103,10 +114,16 @@ private fun Preparation(nom: String, onArreter: () -> Unit) {
 }
 
 @Composable
-private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
+private fun EnCours(
+    vue: SortieEnDirect.Vue.EnCours,
+    onTerminerEtValider: () -> Unit,
+    onArreterSansValider: () -> Unit,
+) {
     val etat = vue.etat
     val guidage = vue.guidage
     var voirCarte by rememberSaveable { mutableStateOf(false) }
+    var choixFinOuvert by rememberSaveable { mutableStateOf(false) }
+    val departPasse = etat !is Programme.Etat.CompteARebours
     val cible = when (etat) {
         is Programme.Etat.EnCours -> etat.etape.allure.couleurFondSortie
         else -> Washi.papier
@@ -161,13 +178,30 @@ private fun EnCours(vue: SortieEnDirect.Vue.EnCours, onArreter: () -> Unit) {
             }
             BoutonMaintenir(
                 "Maintenir pour arrêter",
-                onArreter,
+                onDeclenche = {
+                    if (departPasse) choixFinOuvert = true else onArreterSansValider()
+                },
                 Modifier.fillMaxWidth(),
                 fond = Washi.voileSortie,
                 remplissage = Washi.sumi.copy(alpha = 0.25f),
                 couleurTexte = Washi.sumi,
             )
         }
+    }
+
+    if (choixFinOuvert && departPasse) {
+        DialogueChoixFinSortie(
+            vue = vue,
+            onTerminerEtValider = {
+                choixFinOuvert = false
+                onTerminerEtValider()
+            },
+            onArreterSansValider = {
+                choixFinOuvert = false
+                onArreterSansValider()
+            },
+            onContinuer = { choixFinOuvert = false },
+        )
     }
 }
 
