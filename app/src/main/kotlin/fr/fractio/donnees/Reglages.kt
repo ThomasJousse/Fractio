@@ -20,8 +20,18 @@ enum class ModeTheme(val libelle: String) {
 }
 
 /** Réglages de l'appli, et sortie en cours (pour reprendre si Android relance le service). */
-class Reglages(context: Context) {
+class Reglages internal constructor(
+    context: Context,
+    private val chiffreur: ChiffreurSecrets,
+) {
+    constructor(context: Context) : this(context, ChiffreurKeystore())
+
     private val prefs = context.getSharedPreferences("reglages", Context.MODE_PRIVATE)
+
+    init {
+        migrerSecretSiNecessaire(CLE_JETON)
+        migrerSecretSiNecessaire(CLE_ORS)
+    }
 
     private val _modeTheme = MutableStateFlow(
         prefs.getString(CLE_THEME, null)?.let { nom -> ModeTheme.entries.firstOrNull { it.name == nom } }
@@ -47,10 +57,10 @@ class Reglages(context: Context) {
 
     /** Jeton GitHub (lecture seule) pour lire les Releases du dépôt privé. */
     var jetonGithub: String
-        get() = prefs.getString(CLE_JETON, null)?.takeIf { it.isNotBlank() } ?: BuildConfig.JETON_GITHUB
-        set(v) = prefs.edit { putString(CLE_JETON, v.trim()) }
+        get() = lireSecret(CLE_JETON).takeIf { it.isNotBlank() } ?: BuildConfig.JETON_GITHUB
+        set(v) = ecrireSecret(CLE_JETON, v)
 
-    val jetonSaisi: String get() = prefs.getString(CLE_JETON, "") ?: ""
+    val jetonSaisi: String get() = lireSecret(CLE_JETON)
 
     var batterieProposee: Boolean
         get() = prefs.getBoolean(CLE_BATTERIE, false)
@@ -197,10 +207,52 @@ class Reglages(context: Context) {
 
     /** Clé API gratuite OpenRouteService (optionnelle : sans clé, le routage OSM gratuit est utilisé). */
     var cleOrs: String
-        get() = prefs.getString(CLE_ORS, null)?.takeIf { it.isNotBlank() } ?: BuildConfig.CLE_ORS
-        set(v) = prefs.edit { putString(CLE_ORS, v.trim()) }
+        get() = lireSecret(CLE_ORS).takeIf { it.isNotBlank() } ?: BuildConfig.CLE_ORS
+        set(v) = ecrireSecret(CLE_ORS, v)
 
-    val cleOrsSaisie: String get() = prefs.getString(CLE_ORS, "") ?: ""
+    val cleOrsSaisie: String get() = lireSecret(CLE_ORS)
+
+    private fun migrerSecretSiNecessaire(cle: String) {
+        val brut = prefs.getString(cle, null) ?: return
+        val nettoye = brut.trim()
+        if (nettoye.isEmpty()) {
+            prefs.edit { remove(cle) }
+            return
+        }
+        if (chiffreur.estChiffre(nettoye)) return
+        try {
+            val chiffre = chiffreur.chiffrer(nettoye)
+            prefs.edit { putString(cle, chiffre) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Migration chiffrée impossible pour $cle.", e)
+        }
+    }
+
+    private fun lireSecret(cle: String): String {
+        val brut = prefs.getString(cle, null) ?: return ""
+        val nettoye = brut.trim()
+        if (nettoye.isEmpty()) return ""
+        if (chiffreur.estChiffre(nettoye)) {
+            return chiffreur.dechiffrer(nettoye).orEmpty()
+        }
+        migrerSecretSiNecessaire(cle)
+        return nettoye
+    }
+
+    private fun ecrireSecret(cle: String, valeur: String) {
+        val nettoye = valeur.trim()
+        if (nettoye.isEmpty()) {
+            prefs.edit { remove(cle) }
+            return
+        }
+        val chiffre = try {
+            chiffreur.chiffrer(nettoye)
+        } catch (e: Exception) {
+            Log.e(TAG, "Chiffrement impossible pour $cle.", e)
+            throw IllegalStateException("Chiffrement sécurisé indisponible sur cet appareil.", e)
+        }
+        prefs.edit { putString(cle, chiffre) }
+    }
 
     /** Index de cap utilisé pour varier automatiquement l'orientation des boucles. */
     var indexCapBoucle: Int

@@ -22,8 +22,8 @@
 - [x] Plafonner explicitement le cache disque osmdroid (`tileFileSystemCacheMaxBytes`) dans `CarteBoucle.kt`
 
 ## Lot 5 — Renforcer la sécurité des clés locales et des mises à jour APK
-- [ ] Chiffrer le jeton GitHub et la clé OpenRouteService via Android Keystore dans `Reglages.kt`, avec migration automatique des clés déjà enregistrées
-- [ ] Vérifier la taille ou l'empreinte SHA-256 de l'APK téléchargé dans `MiseAJour.kt` avant de lancer `PackageInstaller`
+- [x] Chiffrer le jeton GitHub et la clé OpenRouteService via Android Keystore dans `Reglages.kt`, avec migration automatique des clés déjà enregistrées
+- [x] Vérifier la taille ou l'empreinte SHA-256 de l'APK téléchargé dans `MiseAJour.kt` avant de lancer `PackageInstaller`
 
 ## Lot 6 — Distance estimée en direct dans l'éditeur de séance
 - [ ] Afficher la distance estimée en direct dans le bandeau Résumé de `EcranEditeur.kt`, calculée à partir de `ProfilVitesses`

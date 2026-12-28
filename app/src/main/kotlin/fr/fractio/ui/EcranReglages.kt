@@ -246,7 +246,14 @@ private fun SectionGps() {
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            TextButton(onClick = { reglages.cleOrs = cleOrs; etatOrs = "Clé enregistrée." }) { Text("Enregistrer") }
+            TextButton(onClick = {
+                etatOrs = try {
+                    reglages.cleOrs = cleOrs
+                    if (cleOrs.isBlank()) "Clé effacée." else "Clé enregistrée."
+                } catch (_: IllegalStateException) {
+                    "Impossible d'enregistrer la clé de façon sécurisée."
+                }
+            }) { Text("Enregistrer") }
         }
         etatOrs?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Washi.sumiDoux) }
     }
@@ -547,7 +554,12 @@ private fun SectionMiseAJour() {
             Button(
                 enabled = progression == null,
                 onClick = {
-                    reglages.jetonGithub = jeton
+                    try {
+                        reglages.jetonGithub = jeton
+                    } catch (_: IllegalStateException) {
+                        etat = "Impossible d'enregistrer le jeton de façon sécurisée."
+                        return@Button
+                    }
                     val v = disponible
                     scope.launch {
                         try {
@@ -573,7 +585,7 @@ private fun SectionMiseAJour() {
                                 etat = "Téléchargement…"
                                 val apk = MiseAJour.telecharger(context, v, reglages.jetonGithub) { p -> progression = p }
                                 etat = "Installation…"
-                                MiseAJour.installer(context, apk)
+                                MiseAJour.installer(context, apk, v)
                             }
                         } catch (e: MiseAJour.Erreur) {
                             etat = e.message
@@ -607,7 +619,14 @@ private fun SectionMiseAJour() {
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            TextButton(onClick = { reglages.jetonGithub = jeton; etat = "Jeton enregistré." }) { Text("Enregistrer") }
+            TextButton(onClick = {
+                etat = try {
+                    reglages.jetonGithub = jeton
+                    if (jeton.isBlank()) "Jeton effacé." else "Jeton enregistré."
+                } catch (_: IllegalStateException) {
+                    "Impossible d'enregistrer le jeton de façon sécurisée."
+                }
+            }) { Text("Enregistrer") }
         }
     }
 }
