@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.ExportGpx
 import fr.fractio.core.Sortie
+import fr.fractio.core.TraceAllureUtil
 
 @Composable
 internal fun DetailsSortie(
@@ -78,11 +79,8 @@ internal fun DetailsSortie(
             onModifier = onModifierRessenti,
         )
 
-        if (stats != null && stats.trace.size >= 2) {
-            ApercuTraceGps(
-                trace = stats.trace,
-                distanceMetres = sortie.distanceMetres,
-            )
+        if (TraceAllureUtil.segmentsPourJournal(stats).isNotEmpty()) {
+            BlocCarteSortieJournal(sortie = sortie)
         }
 
         if (stats != null && stats.parAllure.isNotEmpty()) {

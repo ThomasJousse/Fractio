@@ -31,6 +31,7 @@
 -keep class fr.fractio.core.StatsSortie { *; }
 -keep class fr.fractio.core.StatAllure { *; }
 -keep class fr.fractio.core.PassageKm { *; }
+-keep class fr.fractio.core.PointTraceAllure { *; }
 -keep class fr.fractio.core.EtatStatsSortie { *; }
 -keep class fr.fractio.core.EtatCalibration { *; }
 

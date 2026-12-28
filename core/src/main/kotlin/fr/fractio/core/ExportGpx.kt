@@ -13,8 +13,10 @@ object ExportGpx {
     private val formatIsoUtc = DateTimeFormatter.ISO_INSTANT
     private val formatDateFichier = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US).withZone(ZoneOffset.UTC)
 
-    /** Retourne les points GPS exportables d'une sortie (tracé réel en priorité, sinon parcours guidé). */
+    /** Retourne les points GPS exportables d'une sortie (tracé réel détaillé en priorité, sinon parcours guidé). */
     fun pointsPourExport(sortie: Sortie): List<PointGps> {
+        val traceAllures = sortie.stats?.traceAllures.orEmpty()
+        if (traceAllures.size >= 2) return traceAllures.map { it.point }
         val trace = sortie.stats?.trace.orEmpty()
         if (trace.size >= 2) return trace
         val guide = sortie.stats?.parcoursGuide?.points.orEmpty()

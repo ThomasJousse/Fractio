@@ -4,10 +4,13 @@ import android.app.Notification
 import android.app.Service
 import android.content.pm.ServiceInfo
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.ServiceCompat
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.Seance
 import fr.fractio.gps.CapteurGps
+
+private const val TAG_SYSTEME = "FractioSortie"
 
 /** Démarre le service au premier plan avec le type adapté (média seul, ou média + localisation). */
 internal fun Service.passerAuPremierPlanSortie(notification: Notification, avecGps: Boolean): Boolean {
@@ -19,11 +22,15 @@ internal fun Service.passerAuPremierPlanSortie(notification: Notification, avecG
     return try {
         ServiceCompat.startForeground(this, NotificationsSortie.ID_NOTIF, notification, typeService)
         true
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        if (avecGps) {
+            Log.w(TAG_SYSTEME, "Passage au premier plan avec localisation refusé, repli sur média seul", e)
+        }
         try {
             ServiceCompat.startForeground(this, NotificationsSortie.ID_NOTIF, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             true
-        } catch (_: Exception) {
+        } catch (eRepli: Exception) {
+            Log.e(TAG_SYSTEME, "Impossible de passer le service de sortie au premier plan", eRepli)
             stopSelf()
             false
         }

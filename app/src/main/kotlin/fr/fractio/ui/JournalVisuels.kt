@@ -1,6 +1,5 @@
 package fr.fractio.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,151 +23,106 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import fr.fractio.core.Allure
 import fr.fractio.core.Duree
 import fr.fractio.core.FormateurStats
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.PassageKm
 import fr.fractio.core.PointGps
+import fr.fractio.core.SegmentTraceAllure
 import fr.fractio.core.StatAllure
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-/** Miniature vectorielle hors-ligne du tracé GPS réel, aux couleurs Washi. */
+/** Repli vectoriel hors-ligne du tracé GPS coloré par allure (utilisé uniquement si `MapView` est indisponible). */
 @Composable
-internal fun ApercuTraceGps(trace: List<PointGps>, distanceMetres: Int?) {
-    val couleurTrace = Washi.ume
-    val couleurHalo = Washi.sakura.copy(alpha = 0.35f)
+internal fun ApercuTraceVectoriel(
+    segments: List<SegmentTraceAllure>,
+    modifier: Modifier = Modifier,
+) {
+    val couleursAllures = mapOf(
+        Allure.MARCHE to Allure.MARCHE.couleurFoncee,
+        Allure.FOOTING to Allure.FOOTING.couleurFoncee,
+        Allure.TEMPO to Allure.TEMPO.couleurFoncee,
+        Allure.VITE to Allure.VITE.couleurFoncee,
+        Allure.SPRINT to Allure.SPRINT.couleurFoncee,
+    )
+    val couleurDefaut = Washi.ume
+    val couleurHalo = Washi.papier
     val couleurDepart = Washi.matchaFonce
     val couleurArrivee = Washi.ume
     val couleurAnneau = MaterialTheme.colorScheme.surfaceContainerLowest
-    val boucleFermee = GeometrieGps.distanceMetres(trace.first(), trace.last()) <= 45.0
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Tracé GPS", style = MaterialTheme.typography.labelLarge, color = Washi.sumi)
-            Text(
-                if (boucleFermee) "Boucle fermée" else "Parcours enregistré",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    val tousPoints = segments.flatMap { it.points }
+    if (tousPoints.size < 2) return
+    val boucleFermee = GeometrieGps.distanceMetres(tousPoints.first(), tousPoints.last()) <= 45.0
+
+    Canvas(modifier.background(Washi.papierFonce).padding(14.dp)) {
+        val latMoy = tousPoints.map { it.lat }.average()
+        val cosLat = cos(Math.toRadians(latMoy)).coerceAtLeast(0.1)
+        val minX = tousPoints.minOf { it.lon * cosLat }
+        val maxX = tousPoints.maxOf { it.lon * cosLat }
+        val minY = tousPoints.minOf { it.lat }
+        val maxY = tousPoints.maxOf { it.lat }
+        val spanX = max(maxX - minX, 1e-6)
+        val spanY = max(maxY - minY, 1e-6)
+        val echelle = minOf(size.width / spanX, size.height / spanY)
+        val offsetX = (size.width - spanX * echelle) / 2.0
+        val offsetY = (size.height - spanY * echelle) / 2.0
+
+        fun projete(p: PointGps): Offset {
+            val x = offsetX + (p.lon * cosLat - minX) * echelle
+            val y = size.height - (offsetY + (p.lat - minY) * echelle)
+            return Offset(x.toFloat(), y.toFloat())
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            color = Washi.papierFonce,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column {
-                Canvas(Modifier.fillMaxWidth().height(136.dp).padding(14.dp)) {
-                    val latMoy = trace.map { it.lat }.average()
-                    val cosLat = cos(Math.toRadians(latMoy)).coerceAtLeast(0.1)
-                    val xs = trace.map { it.lon * cosLat }
-                    val ys = trace.map { it.lat }
-                    val minX = xs.minOrNull() ?: return@Canvas
-                    val maxX = xs.maxOrNull() ?: return@Canvas
-                    val minY = ys.minOrNull() ?: return@Canvas
-                    val maxY = ys.maxOrNull() ?: return@Canvas
-                    val spanX = max(maxX - minX, 1e-6)
-                    val spanY = max(maxY - minY, 1e-6)
-                    val echelle = minOf(size.width / spanX, size.height / spanY)
-                    val offsetX = (size.width - spanX * echelle) / 2.0
-                    val offsetY = (size.height - spanY * echelle) / 2.0
 
-                    fun projete(i: Int): Offset {
-                        val x = offsetX + (xs[i] - minX) * echelle
-                        val y = size.height - (offsetY + (ys[i] - minY) * echelle)
-                        return Offset(x.toFloat(), y.toFloat())
-                    }
-
-                    val pts = List(trace.size) { projete(it) }
-                    val chemin = Path().apply {
-                        moveTo(pts.first().x, pts.first().y)
-                        for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                    }
-                    drawPath(
-                        chemin,
-                        color = couleurHalo,
-                        style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-                    drawPath(
-                        chemin,
-                        color = couleurTrace,
-                        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-
-                    // Flèche directionnelle au premier quart du tracé
-                    val idxFleche = (pts.size / 4).coerceIn(1, pts.lastIndex)
-                    val pA = pts[idxFleche - 1]
-                    val pB = pts[idxFleche]
-                    val angle = atan2((pB.y - pA.y).toDouble(), (pB.x - pA.x).toDouble())
-                    val taille = 7.dp.toPx()
-                    val milieu = Offset((pA.x + pB.x) / 2f, (pA.y + pB.y) / 2f)
-                    val aile1 = Offset(
-                        (milieu.x - taille * cos(angle - 0.55)).toFloat(),
-                        (milieu.y - taille * sin(angle - 0.55)).toFloat(),
-                    )
-                    val aile2 = Offset(
-                        (milieu.x - taille * cos(angle + 0.55)).toFloat(),
-                        (milieu.y - taille * sin(angle + 0.55)).toFloat(),
-                    )
-                    val fleche = Path().apply {
-                        moveTo(aile1.x, aile1.y)
-                        lineTo(milieu.x, milieu.y)
-                        lineTo(aile2.x, aile2.y)
-                    }
-                    drawPath(
-                        fleche,
-                        color = couleurDepart,
-                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                    )
-
-                    // Point d'arrivée (si distinct du départ)
-                    if (!boucleFermee) {
-                        drawCircle(couleurAnneau, radius = 6.dp.toPx(), center = pts.last())
-                        drawCircle(couleurArrivee, radius = 4.dp.toPx(), center = pts.last())
-                    }
-                    // Point de départ
-                    drawCircle(couleurAnneau, radius = 6.5.dp.toPx(), center = pts.first())
-                    drawCircle(couleurDepart, radius = 4.5.dp.toPx(), center = pts.first())
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LegendePoint(couleurDepart, if (boucleFermee) "Départ / Arrivée" else "Départ")
-                        if (!boucleFermee) LegendePoint(couleurArrivee, "Arrivée")
-                    }
-                    distanceMetres?.let {
-                        Text(
-                            GeometrieGps.formaterDistance(it),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Washi.sumiDoux,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
+        val cheminGlobal = Path().apply {
+            val deb = projete(tousPoints.first())
+            moveTo(deb.x, deb.y)
+            for (i in 1 until tousPoints.size) {
+                val pt = projete(tousPoints[i])
+                lineTo(pt.x, pt.y)
             }
         }
-    }
-}
+        drawPath(
+            cheminGlobal,
+            color = couleurHalo,
+            style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
 
-@Composable
-private fun LegendePoint(couleur: Color, libelle: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(couleur))
-        Text(libelle, style = MaterialTheme.typography.labelSmall, color = Washi.sumiDoux)
+        for (seg in segments) {
+            if (seg.points.size < 2) continue
+            val cheminSeg = Path().apply {
+                val p0 = projete(seg.points.first())
+                moveTo(p0.x, p0.y)
+                for (i in 1 until seg.points.size) {
+                    val p = projete(seg.points[i])
+                    lineTo(p.x, p.y)
+                }
+            }
+            val couleur = seg.allure?.let { couleursAllures[it] } ?: couleurDefaut
+            drawPath(
+                cheminSeg,
+                color = couleur,
+                style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+
+        val pDepart = projete(tousPoints.first())
+        val pArrivee = projete(tousPoints.last())
+        if (!boucleFermee) {
+            drawCircle(couleurAnneau, radius = 6.dp.toPx(), center = pArrivee)
+            drawCircle(couleurArrivee, radius = 4.dp.toPx(), center = pArrivee)
+        }
+        drawCircle(couleurAnneau, radius = 6.5.dp.toPx(), center = pDepart)
+        drawCircle(couleurDepart, radius = 4.5.dp.toPx(), center = pDepart)
     }
 }
 
@@ -178,7 +132,6 @@ internal fun BlocAllures(parAllure: List<StatAllure>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Répartition par allure", style = MaterialTheme.typography.labelLarge, color = Washi.sumi)
 
-        // Barre proportionnelle colorée par allure
         Row(
             Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)),
             horizontalArrangement = Arrangement.spacedBy(1.5.dp),

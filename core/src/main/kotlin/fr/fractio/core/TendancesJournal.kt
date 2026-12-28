@@ -17,7 +17,8 @@ object JournalFiltres {
     fun aDonneesGps(sortie: Sortie): Boolean =
         (sortie.distanceMetres != null && sortie.distanceMetres > 0) ||
             sortie.stats?.avecGuidageGps == true ||
-            (sortie.stats?.trace?.size ?: 0) >= 2
+            (sortie.stats?.trace?.size ?: 0) >= 2 ||
+            (sortie.stats?.traceAllures?.size ?: 0) >= 2
 
     fun correspond(sortie: Sortie, filtre: FiltreJournal): Boolean = when (filtre) {
         FiltreJournal.TOUTES -> true

@@ -22,6 +22,13 @@ data class PassageKm(
     val deniveleMetres: Int? = null,
 )
 
+/** Point du tracé GPS réel associé à l'allure courue à cet instant (pour colorer la carte du journal). */
+@Serializable
+data class PointTraceAllure(
+    val point: PointGps,
+    val allure: Allure? = null,
+)
+
 /** Ensemble des statistiques détaillées d'une sortie du journal. */
 @Serializable
 data class StatsSortie(
@@ -35,6 +42,7 @@ data class StatsSortie(
     val kilometres: List<PassageKm> = emptyList(),
     val caloriesEstimees: Int? = null,
     val trace: List<PointGps> = emptyList(),
+    val traceAllures: List<PointTraceAllure> = emptyList(),
     val avecGuidageGps: Boolean = false,
     val recalculsGps: Int = 0,
     val parcoursGuide: ParcoursBoucle? = null,
@@ -56,6 +64,7 @@ data class EtatStatsSortie(
     val distParAllure: Map<Allure, Double> = emptyMap(),
     val tempsGpsParAllure: Map<Allure, Double> = emptyMap(),
     val pointsTrace: List<PointGps> = emptyList(),
+    val pointsTraceAllures: List<PointTraceAllure> = emptyList(),
     val recalculsGps: Int = 0,
 )
 

@@ -64,13 +64,15 @@ internal class SortieGpsControleur(
                 allureCourante = allureCourante,
             )
 
-            val prec = derniereMesure
-            if (prec != null) {
-                val dtS = (mesure.instantElapsedMs - prec.instantElapsedMs) / 1000.0
-                val d = GeometrieGps.distanceMetres(prec.point, mesure.point)
-                a.calibration.enregistrerSegment(allureCourante, d, dtS, mesure.precisionMetres)
+            if (mesure.precisionMetres <= 20f) {
+                val prec = derniereMesure
+                if (prec != null) {
+                    val dtS = (mesure.instantElapsedMs - prec.instantElapsedMs) / 1000.0
+                    val d = GeometrieGps.distanceMetres(prec.point, mesure.point)
+                    a.calibration.enregistrerSegment(allureCourante, d, dtS, mesure.precisionMetres)
+                }
+                derniereMesure = mesure
             }
-            derniereMesure = mesure
 
             val maintenantMs = SystemClock.elapsedRealtime()
             if (maintenantMs - derniereSauvegardeMs >= INTERVALLE_SAUVEGARDE_REPRISE_MS) {
