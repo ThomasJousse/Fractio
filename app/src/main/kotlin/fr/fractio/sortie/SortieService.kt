@@ -1,17 +1,14 @@
 package fr.fractio.sortie
 
 import android.app.Service
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import fr.fractio.appli
-import fr.fractio.core.Annonces
 import fr.fractio.core.GuidageGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.Programme
@@ -22,7 +19,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
@@ -48,11 +44,7 @@ class SortieService : Service() {
     private lateinit var gpsControleur: SortieGpsControleur
     private lateinit var powerManager: PowerManager
     private lateinit var verrou: VerrouReveilSortie
-    private val recepteurEcran = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            reveil?.complete(Unit)
-        }
-    }
+    private lateinit var recepteurEcran: RecepteurEcranSortie
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,12 +56,7 @@ class SortieService : Service() {
         detecteur = DetecteurAppel(this).also {
             it.demarrer { reveil?.complete(Unit) }
         }
-        ContextCompat.registerReceiver(
-            this,
-            recepteurEcran,
-            IntentFilter(Intent.ACTION_SCREEN_ON),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
+        recepteurEcran = RecepteurEcranSortie(this) { reveil?.complete(Unit) }.also { it.enregistrer() }
         notifications = NotificationsSortie(this)
         gpsControleur = SortieGpsControleur(
             context = this,
@@ -240,32 +227,18 @@ class SortieService : Service() {
         val idSession = sessionId
         val audioFin = lecteur
         if (!terminee || anticipee) audioFin?.couper()
-        val appliRef = appli
-        val tacheFinalisation = appliRef.scopeAppli.async {
-            finaliserBilanSortie(a, terminee, appliRef.reglages, appliRef.depot, anticipee = anticipee).also { res ->
-                if ((instance === this@SortieService && idSession == sessionId) || instance == null) {
-                    SortieEnDirect.publier(res.vueFinie)
-                }
-            }
-        }
-        val tacheSyncSanteConnect = appliRef.scopeAppli.launch {
-            executerSyncSanteConnectFinSortie(
-                finalisation = tacheFinalisation.await(),
-                terminee = terminee,
-                reglages = appliRef.reglages,
-                syncSanteConnect = appliRef.syncSanteConnect,
-                scope = appliRef.scopeAppli,
-            )
-        }
-        jobFin = scope.launch {
-            val finalisation = tacheFinalisation.await()
-            if (anticipee && terminee && idSession == sessionId && !detecteur.enAppel() && finalisation.sortie.dureeSecondes > 0) {
-                audioFin?.dire(Annonces.fin(finalisation.sortie.dureeSecondes))
-            }
-            tacheSyncSanteConnect.join()
-            if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
-            if (idSession == sessionId) arreterService()
-        }
+        jobFin = orchestrerFinSortie(
+            a = a,
+            terminee = terminee,
+            anticipee = anticipee,
+            appli = appli,
+            scopeService = scope,
+            audioFin = audioFin,
+            enAppel = { detecteur.enAppel() },
+            peutPublierFin = { (instance === this && idSession == sessionId) || instance == null },
+            estSessionCourante = { idSession == sessionId },
+            arreterService = { arreterService() },
+        )
     }
 
     private fun arreterService() {
@@ -280,10 +253,7 @@ class SortieService : Service() {
     override fun onDestroy() {
         active?.let { sauverRepriseSortie(appli.reglages, it.versReprise()) }
         if (instance === this) instance = null
-        try {
-            unregisterReceiver(recepteurEcran)
-        } catch (_: IllegalArgumentException) {
-        }
+        recepteurEcran.desenregistrer()
         detecteur.arreter()
         boucle?.cancel()
         gpsControleur.arreter()

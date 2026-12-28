@@ -1,6 +1,5 @@
 package fr.fractio.core
 
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -12,22 +11,11 @@ class AccumulateurStatsSortie(
     private val avecGuidageGps: Boolean,
     etatInitial: EtatStatsSortie? = null,
 ) {
-    private data class SegmentGlissant(val distanceM: Double, val dureeS: Double)
-
     private val filtre = FiltreDeplacementGps()
+    private val suiviDenivele = SuiviDenivele(etatInitial)
+    private val suiviPointeVitesse = SuiviPointeVitesse(etatInitial?.vitesseMaxKmh)
     private var dernierEcouleSeanceS: Double = -1.0
     private var distanceTotaleM: Double = 0.0
-
-    // Fenêtre glissante pour une vitesse max réaliste (sans pic GPS ponctuel)
-    private val fenetreVitesse = ArrayDeque<SegmentGlissant>()
-    private var vitesseMaxKmh: Double? = null
-
-    // Altitude lissée par EMA + hystérésis pour éliminer le bruit barométrique/GPS
-    private var altitudeLissee: Double? = null
-    private var altitudeReference: Double? = null
-    private var denivelePositif: Double = 0.0
-    private var deniveleNegatif: Double = 0.0
-    private var altitudeDebutKm: Double? = null
 
     // Passages par kilomètre
     private var prochainKm = 1
@@ -45,12 +33,6 @@ class AccumulateurStatsSortie(
     init {
         if (etatInitial != null) {
             distanceTotaleM = etatInitial.distanceTotaleM.coerceAtLeast(0.0)
-            vitesseMaxKmh = etatInitial.vitesseMaxKmh
-            altitudeLissee = etatInitial.altitudeLissee
-            altitudeReference = etatInitial.altitudeReference
-            denivelePositif = etatInitial.denivelePositif.coerceAtLeast(0.0)
-            deniveleNegatif = etatInitial.deniveleNegatif.coerceAtLeast(0.0)
-            altitudeDebutKm = etatInitial.altitudeDebutKm
             prochainKm = etatInitial.prochainKm.coerceAtLeast(1)
             tempsDebutKmS = etatInitial.tempsDebutKmS.coerceAtLeast(0.0)
             kilometres.addAll(etatInitial.kilometres)
@@ -71,12 +53,12 @@ class AccumulateurStatsSortie(
         val traceReprise = TraceAllureUtil.simplifierTraceAllures(pointsTraceAllures, MAX_POINTS_REPRISE)
         return EtatStatsSortie(
             distanceTotaleM = distanceTotaleM,
-            vitesseMaxKmh = vitesseMaxKmh,
-            altitudeLissee = altitudeLissee,
-            altitudeReference = altitudeReference,
-            denivelePositif = denivelePositif,
-            deniveleNegatif = deniveleNegatif,
-            altitudeDebutKm = altitudeDebutKm,
+            vitesseMaxKmh = suiviPointeVitesse.vitesseMaxKmh,
+            altitudeLissee = suiviDenivele.altitudeLissee,
+            altitudeReference = suiviDenivele.altitudeReference,
+            denivelePositif = suiviDenivele.denivelePositif,
+            deniveleNegatif = suiviDenivele.deniveleNegatif,
+            altitudeDebutKm = suiviDenivele.altitudeDebutKm,
             prochainKm = prochainKm,
             tempsDebutKmS = tempsDebutKmS,
             kilometres = kilometres.toList(),
@@ -106,37 +88,19 @@ class AccumulateurStatsSortie(
         when (resultat) {
             ResultatPointGps.Ignore -> return
             ResultatPointGps.Initialise -> {
-                mettreAJourAltitude(altitudeMetres, precisionMetres)
+                suiviDenivele.mettreAJour(altitudeMetres, precisionMetres)
                 enregistrerPointTrace(point, allureCourante, remplacerSiUnique = false)
                 dernierEcouleSeanceS = ecouleSeanceSecondes
             }
             ResultatPointGps.Recale -> {
-                mettreAJourAltitude(altitudeMetres, precisionMetres)
+                suiviDenivele.mettreAJour(altitudeMetres, precisionMetres)
                 enregistrerPointTrace(point, allureCourante, remplacerSiUnique = true)
                 dernierEcouleSeanceS = ecouleSeanceSecondes
             }
             is ResultatPointGps.SegmentValide -> {
-                mettreAJourAltitude(altitudeMetres, precisionMetres)
+                suiviDenivele.mettreAJour(altitudeMetres, precisionMetres)
                 enregistrerPointTrace(point, allureCourante, remplacerSiUnique = false)
                 appliquerSegmentValide(resultat, precisionMetres, ecouleSeanceSecondes, allureCourante)
-            }
-        }
-    }
-
-    private fun mettreAJourAltitude(altitudeMetres: Double?, precisionMetres: Float) {
-        if (altitudeMetres == null || !altitudeMetres.isFinite() || precisionMetres > PRECISION_ALTITUDE_MAX_M) return
-        val precLissee = altitudeLissee
-        val nouvelleLissee = if (precLissee == null) altitudeMetres else precLissee * 0.75 + altitudeMetres * 0.25
-        altitudeLissee = nouvelleLissee
-        val ref = altitudeReference
-        if (ref == null) {
-            altitudeReference = nouvelleLissee
-            altitudeDebutKm = nouvelleLissee
-        } else {
-            val delta = nouvelleLissee - ref
-            if (abs(delta) >= SEUIL_DENIVELE_M) {
-                if (delta > 0) denivelePositif += delta else deniveleNegatif += -delta
-                altitudeReference = nouvelleLissee
             }
         }
     }
@@ -172,25 +136,9 @@ class AccumulateurStatsSortie(
             }
         }
 
-        mettreAJourVitesseMax(d, dtS)
+        suiviPointeVitesse.enregistrerSegment(d, dtS)
         mettreAJourPassagesKm(distAvant, d, dtS, ecouleSeanceSecondes)
         dernierEcouleSeanceS = ecouleSeanceSecondes
-    }
-
-    private fun mettreAJourVitesseMax(d: Double, dtS: Double) {
-        fenetreVitesse.addLast(SegmentGlissant(d, dtS))
-        var sumT = fenetreVitesse.sumOf { it.dureeS }
-        while (fenetreVitesse.size > 1 && sumT - fenetreVitesse.first().dureeS >= FENETRE_POINTE_S) {
-            sumT -= fenetreVitesse.removeFirst().dureeS
-        }
-        val sumD = fenetreVitesse.sumOf { it.distanceM }
-        if (sumT >= FENETRE_POINTE_S && sumD >= DISTANCE_MIN_POINTE_M) {
-            val vKmh = (sumD / sumT) * 3.6
-            if (vKmh <= VITESSE_MAX_AFFICHEE_KMH) {
-                val actuelle = vitesseMaxKmh
-                if (actuelle == null || vKmh > actuelle) vitesseMaxKmh = vKmh
-            }
-        }
     }
 
     private fun mettreAJourPassagesKm(
@@ -211,12 +159,9 @@ class AccumulateurStatsSortie(
             val tPassageS = (tDebutSeg + frac * dtSeanceS).coerceAtLeast(tempsDebutKmS)
             val dureeKmS = (tPassageS - tempsDebutKmS).roundToInt().coerceAtLeast(1)
             val vitesseKm = (3600.0 / dureeKmS * 10.0).roundToInt() / 10.0
-            val altActuelle = altitudeLissee
-            val altDeb = altitudeDebutKm
-            val dAlt = if (altActuelle != null && altDeb != null) (altActuelle - altDeb).roundToInt() else null
+            val dAlt = suiviDenivele.consommerDeniveleKm()
             kilometres.add(PassageKm(prochainKm, dureeKmS, vitesseKm, dAlt))
             tempsDebutKmS = tPassageS
-            altitudeDebutKm = altActuelle
             prochainKm++
         }
     }
@@ -230,49 +175,30 @@ class AccumulateurStatsSortie(
     ): StatsSortie {
         val complete = terminee && !anticipee
         val dureeEffective = if (complete) programme.dureeSeanceSecondes else dureeCourueSecondes.coerceIn(0, programme.dureeSeanceSecondes)
+        val resultatAllures = calculerStatsAllures(
+            programme = programme,
+            dureeEffective = dureeEffective,
+            complete = complete,
+            distParAllure = distParAllure,
+            tempsGpsParAllure = tempsGpsParAllure,
+        )
 
-        val tempsProgrammeParAllure = LinkedHashMap<Allure, Int>()
-        var etapesTerminees = 0
-        for (e in programme.etapes) {
-            if (complete || dureeEffective >= e.finSecondes) {
-                etapesTerminees++
-                tempsProgrammeParAllure[e.allure] = (tempsProgrammeParAllure[e.allure] ?: 0) + e.dureeSecondes
-            } else if (dureeEffective > e.debutSecondes) {
-                val partiel = dureeEffective - e.debutSecondes
-                tempsProgrammeParAllure[e.allure] = (tempsProgrammeParAllure[e.allure] ?: 0) + partiel
-            }
-        }
-
-        val parAllure = Allure.entries.mapNotNull { allure ->
-            val duree = tempsProgrammeParAllure[allure] ?: return@mapNotNull null
-            if (duree <= 0) return@mapNotNull null
-            val dGps = distParAllure[allure]
-            val tGps = tempsGpsParAllure[allure]
-            val distM = dGps?.takeIf { it >= 25.0 }?.roundToInt()
-            val vit = if (dGps != null && tGps != null && tGps >= 15.0 && dGps >= 25.0) {
-                ((dGps / tGps) * 3.6 * 10.0).roundToInt() / 10.0
-            } else {
-                null
-            }
-            StatAllure(allure = allure, dureeSecondes = duree, distanceMetres = distM, vitesseKmh = vit)
-        }
-
-        val dPlus = if (altitudeLissee != null) denivelePositif.roundToInt() else null
-        val dMoins = if (altitudeLissee != null) deniveleNegatif.roundToInt() else null
+        val dPlus = if (suiviDenivele.altitudeLissee != null) suiviDenivele.denivelePositif.roundToInt() else null
+        val dMoins = if (suiviDenivele.altitudeLissee != null) suiviDenivele.deniveleNegatif.roundToInt() else null
         val distPourCalories = distanceFinaleMetres ?: distanceParcourueMetres.takeIf { it > 0 }
         val traceAllures = TraceAllureUtil.simplifierTraceAllures(pointsTraceAllures, MAX_POINTS_TRACE_ALLURES)
         val traceCompacte = simplifierTrace(traceAllures.map { it.point }, MAX_POINTS_TRACE)
 
         return StatsSortie(
             dureePrevueSecondes = programme.dureeSeanceSecondes,
-            etapesTerminees = etapesTerminees,
+            etapesTerminees = resultatAllures.etapesTerminees,
             etapesTotales = programme.etapes.size,
-            parAllure = parAllure,
-            vitesseMaxKmh = vitesseMaxKmh?.let { (it * 10.0).roundToInt() / 10.0 },
+            parAllure = resultatAllures.parAllure,
+            vitesseMaxKmh = suiviPointeVitesse.vitesseMaxKmh?.let { (it * 10.0).roundToInt() / 10.0 },
             denivelePositifMetres = dPlus,
             deniveleNegatifMetres = dMoins,
             kilometres = kilometres.toList(),
-            caloriesEstimees = FormateurStats.estimerCalories(distPourCalories, dureeEffective, parAllure, dPlus),
+            caloriesEstimees = FormateurStats.estimerCalories(distPourCalories, dureeEffective, resultatAllures.parAllure, dPlus),
             trace = traceCompacte,
             traceAllures = traceAllures,
             avecGuidageGps = avecGuidageGps,
@@ -283,11 +209,6 @@ class AccumulateurStatsSortie(
 
     companion object {
         private const val PRECISION_ALLURE_MAX_M = 20f
-        private const val PRECISION_ALTITUDE_MAX_M = 20f
-        private const val VITESSE_MAX_AFFICHEE_KMH = 26.0
-        private const val FENETRE_POINTE_S = 12.0
-        private const val DISTANCE_MIN_POINTE_M = 25.0
-        private const val SEUIL_DENIVELE_M = 4.0
         private const val PAS_TRACE_M = 10.0
         private const val MAX_POINTS_TRACE = 90
         private const val MAX_POINTS_TRACE_ALLURES = 300

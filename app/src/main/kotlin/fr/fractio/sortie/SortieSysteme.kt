@@ -2,10 +2,15 @@ package fr.fractio.sortie
 
 import android.app.Notification
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.Seance
 import fr.fractio.gps.CapteurGps
@@ -52,5 +57,33 @@ internal class VerrouReveilSortie(private val powerManager: PowerManager) {
     fun relacher() {
         verrou?.let { if (it.isHeld) it.release() }
         verrou = null
+    }
+}
+
+/** Écoute le réveil de l'écran pour rafraîchir immédiatement le chronomètre de sortie. */
+internal class RecepteurEcranSortie(
+    private val context: Context,
+    private val surReveil: () -> Unit,
+) {
+    private val recepteur = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            surReveil()
+        }
+    }
+
+    fun enregistrer() {
+        ContextCompat.registerReceiver(
+            context,
+            recepteur,
+            IntentFilter(Intent.ACTION_SCREEN_ON),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    fun desenregistrer() {
+        try {
+            context.unregisterReceiver(recepteur)
+        } catch (_: IllegalArgumentException) {
+        }
     }
 }
