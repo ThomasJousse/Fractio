@@ -45,6 +45,7 @@ internal fun DetailsSortie(
     sortie: Sortie,
     vitesseMoy: Double?,
     allureMoy: String?,
+    onModifierRessenti: () -> Unit,
     onEnregistrerBoucle: () -> Unit,
     onExporterGpx: () -> Unit,
     onSupprimer: () -> Unit,
@@ -84,6 +85,11 @@ internal fun DetailsSortie(
                 }
             }
         }
+
+        CarteRessentiJournal(
+            sortie = sortie,
+            onModifier = onModifierRessenti,
+        )
 
         if (stats != null && stats.trace.size >= 2) {
             ApercuTraceGps(

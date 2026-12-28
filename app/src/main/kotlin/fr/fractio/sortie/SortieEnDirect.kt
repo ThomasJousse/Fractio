@@ -33,6 +33,7 @@ object SortieEnDirect {
             val dureeSecondes: Int,
             val etapeAtteinte: String?,
             val distanceMetres: Int? = null,
+            val sortieId: String? = null,
         ) : Vue
     }
 

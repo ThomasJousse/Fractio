@@ -11,6 +11,7 @@ import fr.fractio.core.BoucleFavorite
 import fr.fractio.core.Catalogue
 import fr.fractio.core.FichierSauvegarde
 import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.RessentiSortie
 import fr.fractio.core.ResultatImport
 import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
@@ -32,7 +33,7 @@ class Depot(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val base = Room.databaseBuilder(context, BaseFractio::class.java, "fractio.db")
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
         .build()
     private val seanceDao = base.seances()
     private val sortieDao = base.sorties()
@@ -112,6 +113,12 @@ class Depot(
 
     suspend fun ajouterSortie(sortie: Sortie) = sortieDao.enregistrer(sortie.versEntite())
 
+    suspend fun mettreAJourRessenti(id: String, ressenti: Int?, note: String?) = sortieDao.mettreAJourRessenti(
+        id = id,
+        ressenti = RessentiSortie.normaliserRpe(ressenti),
+        note = RessentiSortie.normaliserNote(note),
+    )
+
     suspend fun supprimerSortie(id: String) = sortieDao.supprimer(id)
 
     suspend fun enregistrerBoucleFavorite(boucle: BoucleFavorite) = boucleDao.enregistrer(boucle.versEntite())
@@ -188,6 +195,8 @@ class Depot(
         },
         seanceId = seanceId,
         seanceOriginaleId = seanceOriginaleId,
+        ressenti = RessentiSortie.normaliserRpe(ressenti),
+        note = RessentiSortie.normaliserNote(note),
     )
 
     private fun Sortie.versEntite() = SortieEntite(
@@ -201,6 +210,8 @@ class Depot(
         statsJson = stats?.let { Sauvegarde.jsonCompact.encodeToString(StatsSortie.serializer(), it) },
         seanceId = seanceId,
         seanceOriginaleId = seanceOriginaleId,
+        ressenti = RessentiSortie.normaliserRpe(ressenti),
+        note = RessentiSortie.normaliserNote(note),
     )
 
     private fun BoucleFavoriteEntite.versBoucleFavorite(): BoucleFavorite? = try {
@@ -257,6 +268,13 @@ class Depot(
                     )
                     """.trimIndent(),
                 )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sorties ADD COLUMN ressenti INTEGER")
+                db.execSQL("ALTER TABLE sorties ADD COLUMN note TEXT")
             }
         }
     }

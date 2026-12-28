@@ -89,6 +89,7 @@ class SortieServiceTest {
         avancer(40)
 
         val sorties = attendreJournal()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         assertEquals(1, sorties.size)
         assertTrue(sorties[0].terminee)
         assertEquals(20, sorties[0].dureeSecondes)
@@ -115,6 +116,7 @@ class SortieServiceTest {
         SortieService.arreter(appli)
         service.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
         val sorties = attendreJournal()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         assertEquals(1, sorties.size)
         assertFalse(sorties[0].terminee)
         assertEquals("Corps · étape 2 sur 4 · Marche 1 / 2", sorties[0].etapeAtteinte)

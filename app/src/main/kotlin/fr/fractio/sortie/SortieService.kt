@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -627,12 +628,26 @@ class SortieService : Service() {
             appli.reglages.reinitialiserDecoche(seanceOriginaleId)
             if (a.seance.id != seanceOriginaleId) appli.reglages.reinitialiserDecoche(a.seance.id)
         }
-        SortieEnDirect.publier(SortieEnDirect.Vue.Finie(a.seance.nom, terminee, dureeSecondes, etapeAtteinte, distanceMetres))
+        val vueFinie = SortieEnDirect.Vue.Finie(
+            nomSeance = a.seance.nom,
+            terminee = terminee,
+            dureeSecondes = dureeSecondes,
+            etapeAtteinte = etapeAtteinte,
+            distanceMetres = distanceMetres,
+            sortieId = sortie.id,
+        )
         val audioFin = lecteur
         if (!terminee) audioFin?.couper()
         jobFin = scope.launch {
             withContext(NonCancellable) {
-                appli.depot.ajouterSortie(sortie)
+                val enregistree = try {
+                    appli.depot.ajouterSortie(sortie)
+                    true
+                } catch (e: Exception) {
+                    Log.e("FractioSortie", "Échec de l'enregistrement de la sortie", e)
+                    false
+                }
+                SortieEnDirect.publier(if (enregistree) vueFinie else vueFinie.copy(sortieId = null))
                 if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             }
             if (idSession == sessionId) arreterService()

@@ -19,7 +19,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
-/** Vérifie que les migrations Room v1 → v2 → v3 → v4 → v5 préservent les données existantes et le schéma attendu. */
+/** Vérifie que les migrations Room v1 → v2 → v3 → v4 → v5 → v6 préservent les données existantes et le schéma attendu. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class MigrationsBaseTest {
@@ -55,6 +55,8 @@ class MigrationsBaseTest {
             assertNull(terminee.statsJson)
             assertNull(terminee.seanceId)
             assertNull(terminee.seanceOriginaleId)
+            assertNull(terminee.ressenti)
+            assertNull(terminee.note)
 
             val arretee = sorties.first { it.id == "o-2" }
             assertEquals(1_700_000_100_000L, arretee.debutEpochMs)
@@ -202,9 +204,42 @@ class MigrationsBaseTest {
         }
     }
 
+    @Test
+    fun `migration 5 vers 6 preserve sorties et boucles_favorites et ajoute ressenti et note`() = runBlocking {
+        val nomBase = "test_migration_5_6.db"
+        context.deleteDatabase(nomBase)
+
+        creerBaseVersion5(nomBase)
+
+        val base = ouvrirBaseMigree(nomBase)
+        try {
+            val existante = base.sorties().liste().single()
+            assertEquals("o-v5-existante", existante.id)
+            assertEquals(5000, existante.distanceMetres)
+            assertNull(existante.ressenti)
+            assertNull(existante.note)
+            assertEquals(1, base.bouclesFavorites().liste().size)
+
+            base.sorties().mettreAJourRessenti("o-v5-existante", 4, "Bon rythme malgré le vent")
+            val miseAJour = base.sorties().liste().single()
+            assertEquals(4, miseAJour.ressenti)
+            assertEquals("Bon rythme malgré le vent", miseAJour.note)
+            assertEquals(5000, miseAJour.distanceMetres)
+        } finally {
+            base.close()
+            context.deleteDatabase(nomBase)
+        }
+    }
+
     private fun ouvrirBaseMigree(nomBase: String): BaseFractio =
         Room.databaseBuilder(context, BaseFractio::class.java, nomBase)
-            .addMigrations(Depot.MIGRATION_1_2, Depot.MIGRATION_2_3, Depot.MIGRATION_3_4, Depot.MIGRATION_4_5)
+            .addMigrations(
+                Depot.MIGRATION_1_2,
+                Depot.MIGRATION_2_3,
+                Depot.MIGRATION_3_4,
+                Depot.MIGRATION_4_5,
+                Depot.MIGRATION_5_6,
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -393,6 +428,82 @@ class MigrationsBaseTest {
                         null,
                         "adapt-cat-plan-objectif-30-s1-1-115",
                         "cat-plan-objectif-30-s1-1",
+                    ),
+                )
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        helper.writableDatabase.close()
+        helper.close()
+    }
+
+    private fun creerBaseVersion5(nomBase: String) {
+        val helper = object : SQLiteOpenHelper(context, nomBase, null, 5) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `seances` (
+                        `id` TEXT NOT NULL,
+                        `nom` TEXT NOT NULL,
+                        `contenu` TEXT NOT NULL,
+                        `ordre` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sorties` (
+                        `id` TEXT NOT NULL,
+                        `debutEpochMs` INTEGER NOT NULL,
+                        `nomSeance` TEXT NOT NULL,
+                        `terminee` INTEGER NOT NULL,
+                        `etapeAtteinte` TEXT,
+                        `dureeSecondes` INTEGER NOT NULL,
+                        `distanceMetres` INTEGER,
+                        `statsJson` TEXT,
+                        `seanceId` TEXT,
+                        `seanceOriginaleId` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `boucles_favorites` (
+                        `id` TEXT NOT NULL,
+                        `nom` TEXT NOT NULL,
+                        `creeLeEpochMs` INTEGER NOT NULL,
+                        `distanceMetres` INTEGER NOT NULL,
+                        `parcoursJson` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "INSERT INTO sorties (id, debutEpochMs, nomSeance, terminee, etapeAtteinte, dureeSecondes, distanceMetres, statsJson, seanceId, seanceOriginaleId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(
+                        "o-v5-existante",
+                        1_700_000_800_000L,
+                        "Footing 5 km",
+                        1,
+                        null,
+                        1800,
+                        5000,
+                        null,
+                        "s-1",
+                        "s-1",
+                    ),
+                )
+                db.execSQL(
+                    "INSERT INTO boucles_favorites (id, nom, creeLeEpochMs, distanceMetres, parcoursJson) VALUES (?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(
+                        "bf-v5",
+                        "Parc",
+                        1_700_000_800_000L,
+                        5000,
+                        """{"depart":{"lat":48.8566,"lon":2.3522},"points":[{"lat":48.8566,"lon":2.3522},{"lat":48.86,"lon":2.36}],"instructions":[],"distanceTotaleMetres":5000,"source":"OpenStreetMap"}""",
                     ),
                 )
             }

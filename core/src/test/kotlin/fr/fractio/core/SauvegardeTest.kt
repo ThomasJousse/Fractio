@@ -123,6 +123,25 @@ class SauvegardeTest {
     }
 
     @Test
+    fun `ressenti et note sauvegardes normalises et retrocompatibles`() {
+        val ancienJson = """{"format":"fractio","version":1,"exporteLeEpochMs":1,"seances":[],"journal":[{"id":"j1","debutEpochMs":10,"nomSeance":"Footing","terminee":true,"dureeSecondes":600}]}"""
+        val reluAncien = Sauvegarde.lire(ancienJson)
+        assertEquals(null, reluAncien.journal.single().ressenti)
+        assertEquals(null, reluAncien.journal.single().note)
+
+        val avecRessenti = sortie.copy(ressenti = 4, note = "Jambes lourdes mais bonne fin")
+        val complet = FichierSauvegarde(exporteLeEpochMs = 4L, seances = listOf(seance), journal = listOf(avecRessenti))
+        val relu = Sauvegarde.lire(Sauvegarde.ecrire(complet))
+        assertEquals(4, relu.journal.single().ressenti)
+        assertEquals("Jambes lourdes mais bonne fin", relu.journal.single().note)
+
+        val invalide = sortie.copy(id = "invalide", debutEpochMs = 20L, ressenti = 9, note = "  " + "x".repeat(200))
+        val fusion = Sauvegarde.fusionner(emptyList(), emptyList(), FichierSauvegarde(exporteLeEpochMs = 5L, seances = emptyList(), journal = listOf(invalide)))
+        assertEquals(null, fusion.sortiesAjoutees.single().ressenti)
+        assertEquals(RessentiSortie.NOTE_MAX_CARACTERES, fusion.sortiesAjoutees.single().note?.length)
+    }
+
+    @Test
     fun `sons wav valides`() {
         for (a in Allure.entries) {
             val wav = Sons.wavAllure(a)

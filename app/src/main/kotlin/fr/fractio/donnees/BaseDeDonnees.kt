@@ -32,6 +32,8 @@ data class SortieEntite(
     val statsJson: String? = null,
     val seanceId: String? = null,
     val seanceOriginaleId: String? = null,
+    val ressenti: Int? = null,
+    val note: String? = null,
 )
 
 /** Une boucle GPS favorite enregistrée pour une utilisation hors-ligne. */
@@ -76,6 +78,9 @@ interface SortieDao {
     @Upsert
     suspend fun enregistrer(sortie: SortieEntite)
 
+    @Query("UPDATE sorties SET ressenti = :ressenti, note = :note WHERE id = :id")
+    suspend fun mettreAJourRessenti(id: String, ressenti: Int?, note: String?)
+
     @Query("DELETE FROM sorties WHERE id = :id")
     suspend fun supprimer(id: String)
 }
@@ -100,7 +105,7 @@ interface BoucleFavoriteDao {
 
 @Database(
     entities = [SeanceEntite::class, SortieEntite::class, BoucleFavoriteEntite::class],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class BaseFractio : RoomDatabase() {

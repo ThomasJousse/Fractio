@@ -16,12 +16,16 @@ class ProgressionTest {
         dureeMin: Int = 25,
         terminee: Boolean = true,
         distanceMetres: Int? = null,
+        ressenti: Int? = null,
+        note: String? = null,
     ) = Sortie(
         debutEpochMs = maintenant - joursAvant * jourMs,
         nomSeance = nom,
         terminee = terminee,
         dureeSecondes = dureeMin * 60,
         distanceMetres = distanceMetres,
+        ressenti = ressenti,
+        note = note,
     )
 
     @Test
@@ -183,5 +187,84 @@ class ProgressionTest {
         val rec = AnalyseurProgression.recommander(journal, ProfilVitesses(), emptySet(), emptySet(), maintenant)
         // s1 est déjà faite via son ID adapté, s2 ne l'est pas → prochaine conseillée du plan en cours = s2
         assertEquals(s2.id, rec.seanceDuJour.seanceOriginale.id)
+    }
+
+    @Test
+    fun `rpe difficile bloque augmentation de charge apres elan`() {
+        val journal = listOf(
+            sortie(1, "Endurance", dureeMin = 35, distanceMetres = 5600, ressenti = 4),
+            sortie(3, "Fractionné", dureeMin = 35, distanceMetres = 5500, ressenti = 3),
+            sortie(5, "Endurance", dureeMin = 35, distanceMetres = 5000, ressenti = 2),
+            sortie(7, "Endurance", dureeMin = 32, distanceMetres = 4500, ressenti = 2),
+            sortie(9, "Endurance", dureeMin = 30, distanceMetres = 4200),
+            sortie(10, "Endurance", dureeMin = 30, distanceMetres = 4150),
+        )
+        val p = AnalyseurProgression.analyser(journal, ProfilVitesses().avecVitesse(Allure.FOOTING, 9.4), maintenant)
+        assertEquals(TendanceCharge.STABLE, p.tendance)
+        assertEquals(1.0, p.coefficientCharge)
+        assertTrue(p.raison.contains("4/5"))
+    }
+
+    @Test
+    fun `rpe tres dur ou difficultes repetees declenchent reprise douce`() {
+        val dernierTresDur = listOf(
+            sortie(2, "Endurance", dureeMin = 35, distanceMetres = 5600, ressenti = 5),
+            sortie(4, "Endurance", dureeMin = 35, distanceMetres = 5400, ressenti = 2),
+            sortie(6, "Endurance", dureeMin = 35, distanceMetres = 5100, ressenti = 2),
+            sortie(8, "Endurance", dureeMin = 32, distanceMetres = 4600),
+        )
+        val p1 = AnalyseurProgression.analyser(dernierTresDur, ProfilVitesses(), maintenant)
+        assertEquals(TendanceCharge.REPRISE_DOUCE, p1.tendance)
+        assertEquals(0.85, p1.coefficientCharge)
+        assertTrue(p1.raison.contains("5/5"))
+
+        val fatigueCumulee = listOf(
+            sortie(1, "Endurance", dureeMin = 30, distanceMetres = 4800, ressenti = 3),
+            sortie(3, "Endurance", dureeMin = 35, distanceMetres = 5200, ressenti = 4),
+            sortie(5, "Endurance", dureeMin = 35, distanceMetres = 5200, ressenti = 4),
+            sortie(7, "Endurance", dureeMin = 32, distanceMetres = 4600, ressenti = 2),
+        )
+        val p2 = AnalyseurProgression.analyser(fatigueCumulee, ProfilVitesses(), maintenant)
+        assertEquals(TendanceCharge.REPRISE_DOUCE, p2.tendance)
+        assertEquals(0.85, p2.coefficientCharge)
+    }
+
+    @Test
+    fun `rpe modere ne bloque pas la progression`() {
+        val journal = listOf(
+            sortie(1, "Endurance", dureeMin = 35, distanceMetres = 5600, ressenti = 3),
+            sortie(3, "Endurance", dureeMin = 35, distanceMetres = 5500, ressenti = 2),
+            sortie(5, "Endurance", dureeMin = 35, distanceMetres = 5000, ressenti = 2),
+            sortie(7, "Endurance", dureeMin = 32, distanceMetres = 4500),
+            sortie(9, "Endurance", dureeMin = 30, distanceMetres = 4200),
+            sortie(10, "Endurance", dureeMin = 30, distanceMetres = 4150),
+        )
+        val p = AnalyseurProgression.analyser(journal, ProfilVitesses().avecVitesse(Allure.FOOTING, 9.4), maintenant)
+        assertEquals(TendanceCharge.MONTEE, p.tendance)
+        assertTrue(p.coefficientCharge >= 1.15)
+    }
+
+    @Test
+    fun `rpe difficile recent propose recuperation douce meme sans nom intense`() {
+        val journal = listOf(
+            sortie(1, "Endurance fondamentale 30 min", dureeMin = 30, ressenti = 4),
+            sortie(3, "Endurance fondamentale 30 min", dureeMin = 30, ressenti = 2),
+            sortie(6, "Endurance fondamentale 30 min", dureeMin = 30, ressenti = 2),
+        )
+        val rec = AnalyseurProgression.recommander(journal, ProfilVitesses(), emptySet(), emptySet(), maintenant)
+        assertEquals("Récupération douce", rec.seanceDuJour.badgeAdaptation)
+        assertTrue(rec.seanceDuJour.contexte.contains("4/5"))
+    }
+
+    @Test
+    fun `rpe hors plage et note longue sont normalises`() {
+        assertEquals(null, RessentiSortie.normaliserRpe(0))
+        assertEquals(null, RessentiSortie.normaliserRpe(6))
+        assertEquals(4, RessentiSortie.normaliserRpe(4))
+        assertEquals(null, RessentiSortie.normaliserNote("   \n  "))
+        val longue = "a".repeat(200)
+        assertEquals(RessentiSortie.NOTE_MAX_CARACTERES, RessentiSortie.normaliserNote(longue)?.length)
+        assertEquals("Bonnes sensations", RessentiSortie.normaliserNote("  Bonnes \n  sensations  "))
+        assertEquals(false, RessentiSortie.estDifficile(9))
     }
 }

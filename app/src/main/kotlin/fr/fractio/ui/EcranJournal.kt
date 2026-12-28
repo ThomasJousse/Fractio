@@ -6,6 +6,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.appli
@@ -78,6 +81,7 @@ fun EcranJournal(modifier: Modifier = Modifier) {
     val snackbar = remember { SnackbarHostState() }
     var aSupprimer by remember { mutableStateOf<Sortie?>(null) }
     var aEnregistrerBoucle by remember { mutableStateOf<Sortie?>(null) }
+    var aModifierRessenti by remember { mutableStateOf<Sortie?>(null) }
     var sortieOuverte by rememberSaveable { mutableStateOf<String?>(null) }
 
     val liste = journal
@@ -139,6 +143,7 @@ fun EcranJournal(modifier: Modifier = Modifier) {
                         sortie = sortie,
                         ouverte = ouverte,
                         onBasculer = { sortieOuverte = if (ouverte) null else sortie.id },
+                        onModifierRessenti = { aModifierRessenti = sortie },
                         onEnregistrerBoucle = { aEnregistrerBoucle = sortie },
                         onExporterGpx = {
                             PartageGpx.partager(context, sortie).onFailure { err ->
@@ -185,6 +190,27 @@ fun EcranJournal(modifier: Modifier = Modifier) {
         }
     }
 
+    aModifierRessenti?.let { s ->
+        DialogueRessenti(
+            sortie = s,
+            onConfirmer = { ressenti, note ->
+                aModifierRessenti = null
+                scope.launch {
+                    try {
+                        depot.mettreAJourRessenti(s.id, ressenti, note)
+                        snackbar.showSnackbar("Ressenti enregistré.")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("FractioJournal", "Échec de la mise à jour du ressenti", e)
+                        snackbar.showSnackbar("Impossible d'enregistrer le ressenti.")
+                    }
+                }
+            },
+            onFermer = { aModifierRessenti = null },
+        )
+    }
+
     aSupprimer?.let { s ->
         AlertDialog(
             onDismissRequest = { aSupprimer = null },
@@ -201,11 +227,13 @@ fun EcranJournal(modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LigneJournal(
     sortie: Sortie,
     ouverte: Boolean,
     onBasculer: () -> Unit,
+    onModifierRessenti: () -> Unit,
     onEnregistrerBoucle: () -> Unit,
     onExporterGpx: () -> Unit,
     onSupprimer: () -> Unit,
@@ -249,7 +277,10 @@ private fun LigneJournal(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         PastilleStat(
                             texte = if (sortie.terminee) "Terminée" else "Arrêtée",
                             fond = pale,
@@ -269,11 +300,24 @@ private fun LigneJournal(
                                 encre = Washi.ume,
                             )
                         }
+                        sortie.ressenti?.let { rpe ->
+                            PastilleRessenti(rpe = rpe, compact = true)
+                        }
                     }
                     if (!ouverte) {
                         sortie.etapeAtteinte?.let {
                             Spacer(Modifier.height(4.dp))
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        sortie.note?.takeIf { it.isNotBlank() }?.let { note ->
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -298,6 +342,7 @@ private fun LigneJournal(
                     sortie = sortie,
                     vitesseMoy = vitesseMoy,
                     allureMoy = allureMoy,
+                    onModifierRessenti = onModifierRessenti,
                     onEnregistrerBoucle = onEnregistrerBoucle,
                     onExporterGpx = onExporterGpx,
                     onSupprimer = onSupprimer,

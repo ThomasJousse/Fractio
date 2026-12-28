@@ -36,8 +36,8 @@
 - [x] Ajouter un bouton « Exporter en GPX » dans la carte dépliée du journal via le partage Android standard
 
 ## Lot 9 — Ressenti de sortie (RPE 1–5), note courte et adaptation de charge
-- [ ] Ajouter la saisie d'un ressenti (RPE 1–5) et d'une note courte en fin de sortie ou dans le journal
-- [ ] Exploiter le RPE dans `AnalyseurProgression` pour éviter d'augmenter la charge après une séance difficile
+- [x] Ajouter la saisie d'un ressenti (RPE 1–5) et d'une note courte en fin de sortie ou dans le journal
+- [x] Exploiter le RPE dans `AnalyseurProgression` pour éviter d'augmenter la charge après une séance difficile
 
 ## Lot 10 — Tendances et filtres rapides dans le journal
 - [ ] Ajouter des graphiques de tendance dans le Journal : volume par plage de 10 jours (en minutes et km) et évolution des allures calibrées

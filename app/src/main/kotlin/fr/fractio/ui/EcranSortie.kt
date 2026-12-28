@@ -1,6 +1,7 @@
 package fr.fractio.ui
 
 import android.app.Activity
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -21,7 +22,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Place
@@ -39,6 +42,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +58,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import fr.fractio.appli
 import fr.fractio.core.AnnoncesGps
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.Duree
@@ -63,6 +69,8 @@ import fr.fractio.core.Programme
 import fr.fractio.gps.CarteBoucle
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * Ce qu'on voit en allumant l'écran pendant la sortie. Visible par-dessus l'écran
@@ -378,6 +386,14 @@ private fun Pave(titre: String, valeur: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun Finie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ressenti by rememberSaveable(vue.sortieId) { mutableStateOf<Int?>(null) }
+    var note by rememberSaveable(vue.sortieId) { mutableStateOf("") }
+    var enEnregistrement by remember { mutableStateOf(false) }
+    var erreurEnregistrement by remember { mutableStateOf<String?>(null) }
+    val aSaisiRessenti = vue.sortieId != null && (ressenti != null || note.isNotBlank())
+
     Box(Modifier.fillMaxSize().background(Washi.papier)) {
         Seigaiha(
             Modifier.fillMaxWidth().height(180.dp).align(Alignment.BottomCenter),
@@ -386,7 +402,11 @@ private fun Finie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
             rayon = 28.dp,
         )
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+            Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -421,12 +441,73 @@ private fun Finie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text("Notée au journal.", color = Washi.sumiDoux)
-            Spacer(Modifier.height(28.dp))
+            if (vue.sortieId != null) {
+                Spacer(Modifier.height(18.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = Washi.papierClair,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SelecteurRessenti(
+                        ressenti = ressenti,
+                        onChoisir = {
+                            ressenti = it
+                            erreurEnregistrement = null
+                        },
+                        note = note,
+                        onNoteChange = {
+                            note = it
+                            erreurEnregistrement = null
+                        },
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+                erreurEnregistrement?.let { msg ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(msg, color = Washi.sangoFonce, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Spacer(Modifier.height(24.dp))
             Button(
-                onClick = onFermer,
+                enabled = !enEnregistrement,
+                onClick = {
+                    val sortieId = vue.sortieId
+                    if (sortieId == null || !aSaisiRessenti) {
+                        onFermer()
+                    } else {
+                        enEnregistrement = true
+                        erreurEnregistrement = null
+                        scope.launch {
+                            try {
+                                context.appli.depot.mettreAJourRessenti(sortieId, ressenti, note)
+                                onFermer()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w("FractioSortie", "Échec de l'enregistrement du ressenti", e)
+                                erreurEnregistrement = "Impossible d'enregistrer le ressenti. Réessaie."
+                            } finally {
+                                enEnregistrement = false
+                            }
+                        }
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = Washi.sumi, contentColor = Washi.papier),
                 modifier = Modifier.height(52.dp),
-            ) { Text("Fermer", Modifier.padding(horizontal = 24.dp)) }
+            ) {
+                if (enEnregistrement) {
+                    CircularProgressIndicator(
+                        color = Washi.papier,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    if (aSaisiRessenti) "Enregistrer et fermer" else "Fermer",
+                    Modifier.padding(horizontal = 24.dp),
+                )
+            }
         }
     }
 }

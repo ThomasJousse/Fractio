@@ -23,6 +23,10 @@ data class Sortie(
     val seanceId: String? = null,
     /** Identifiant de la séance d'origine si la séance lancée était adaptée automatiquement. */
     val seanceOriginaleId: String? = null,
+    /** Ressenti d'effort perçu de 1 (Très facile) à 5 (Très dur), ou null si non renseigné. */
+    val ressenti: Int? = null,
+    /** Note courte libre sur la sortie (max 160 caractères), ou null si vide. */
+    val note: String? = null,
 )
 
 /** Contenu du fichier `fractio-sauvegarde-AAAA-MM-JJ.json`. */
@@ -112,7 +116,10 @@ object Sauvegarde {
             if (sortie.id in idsJournal || cle in clesJournal) continue
             idsJournal += sortie.id
             clesJournal += cle
-            sortiesAjoutees += sortie
+            sortiesAjoutees += sortie.copy(
+                ressenti = RessentiSortie.normaliserRpe(sortie.ressenti),
+                note = RessentiSortie.normaliserNote(sortie.note),
+            )
         }
         val idsBoucles = bouclesFavoritesExistantes.map { it.id }.toMutableSet()
         val clesBoucles = bouclesFavoritesExistantes

@@ -211,6 +211,15 @@ object AnalyseurProgression {
             (sorties10j >= 5 || ((gainVitessePourcent ?: 0) >= 6 && sorties10j >= 3))
         val repriseNecessaire = joursDepuis >= FENETRE_JOURS ||
             (echantillonReussite.size >= 3 && tauxReussite < 0.65)
+        val derniere = triees.firstOrNull()
+        val rpeDerniere = RessentiSortie.normaliserRpe(derniere?.ressenti)
+        val derniereDansFenetre = derniere != null && derniere.debutEpochMs >= debutPlageActuelle
+        val derniereDifficile = derniereDansFenetre && RessentiSortie.estDifficile(rpeDerniere)
+        val derniereTresDure = derniereDansFenetre && RessentiSortie.estTresDur(rpeDerniere)
+        val nbDifficilesRecentes = triees.take(3).count {
+            it.debutEpochMs >= debutPlageActuelle && RessentiSortie.estDifficile(it.ressenti)
+        }
+        val surchargeRpe = derniereTresDure || nbDifficilesRecentes >= 2
 
         val (tendance, coeff, etiquette, raison) = when {
             nbTerminees < 3 && !repriseNecessaire -> Quad(
@@ -228,6 +237,22 @@ object AnalyseurProgression {
                 } else {
                     "Plusieurs sorties arrêtées récemment (${(tauxReussite * 100).roundToInt()} % terminées) : charge allégée pour retrouver de l'aisance."
                 },
+            )
+            surchargeRpe -> Quad(
+                TendanceCharge.REPRISE_DOUCE,
+                0.85,
+                "−15 %",
+                if (derniereTresDure) {
+                    "Dernière sortie très dure (RPE 5/5) : charge allégée de 15 % pour bien récupérer."
+                } else {
+                    "Plusieurs sorties difficiles récemment ($nbDifficilesRecentes des 3 dernières, RPE ≥ 4/5) : charge allégée de 15 % pour éviter la fatigue."
+                },
+            )
+            derniereDifficile -> Quad(
+                TendanceCharge.STABLE,
+                1.0,
+                null,
+                "Dernière sortie ressentie difficile (RPE ${rpeDerniere}/5) : charge maintenue sans augmentation pour récupérer.",
             )
             grosElan -> Quad(
                 TendanceCharge.MONTEE,
@@ -346,11 +371,14 @@ object AnalyseurProgression {
         )
         val circuitsTries = Catalogue.circuits.sortedBy { distanceNiveau(it.niveau, profil.niveauEstime, profil.tendance) }
 
-        // Détecte si la dernière sortie (< 40 h) était une séance intense → propose de la récupération douce !
+        // Détecte si la dernière sortie (< 40 h) était intense ou ressentie difficile → récupération douce !
         val derniere = journal.maxByOrNull { it.debutEpochMs }
-        val derniereIntenseRecente = derniere != null &&
-            (maintenantEpochMs - derniere.debutEpochMs) in 0..(40L * 3_600_000L) &&
-            estNomIntense(derniere.nomSeance)
+        val rpeDerniere = RessentiSortie.normaliserRpe(derniere?.ressenti)
+        val derniereRecente = derniere != null &&
+            (maintenantEpochMs - derniere.debutEpochMs) in 0..(40L * 3_600_000L)
+        val derniereDifficileRecente = derniereRecente && RessentiSortie.estDifficile(rpeDerniere)
+        val derniereIntenseRecente = derniereRecente &&
+            (estNomIntense(derniere.nomSeance) || derniereDifficileRecente)
 
         val seanceDuJour: SeanceRecommandee = if (derniereIntenseRecente) {
             val recup = circuitsTries.firstOrNull {
@@ -362,11 +390,16 @@ object AnalyseurProgression {
             } else {
                 recup.seance
             }
+            val contexteRecup = if (derniereDifficileRecente && rpeDerniere != null) {
+                "Récupération active conseillée après « ${derniere.nomSeance} » (ressenti ${RessentiSortie.libelle(rpeDerniere).lowercase(Locale.FRANCE)} · $rpeDerniere/5)"
+            } else {
+                "Récupération active conseillée après « ${derniere.nomSeance} »"
+            }
             SeanceRecommandee(
                 seance = adaptee,
                 seanceOriginale = recup.seance,
                 titre = recup.seance.nom,
-                contexte = "Récupération active conseillée après « ${derniere.nomSeance} »",
+                contexte = contexteRecup,
                 badgeAdaptation = "Récupération douce",
             )
         } else {
