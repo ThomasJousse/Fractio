@@ -1,0 +1,45 @@
+# Configuration detekt de Fractio.
+# Les règles de fiabilité et de bugs restent actives (erreurs avalées, code mort,
+# paramètres inutilisés, exceptions, nommage...). Seuls les seuils de style bruyants
+# pour Jetpack Compose, les catalogues de séances et les fichiers regroupés sont assouplis.
+
+build:
+  maxIssues: 0
+
+naming:
+  FunctionNaming:
+    ignoreAnnotated: ['Composable']
+  MatchingDeclarationName:
+    active: false
+
+complexity:
+  LongMethod:
+    active: false
+  CyclomaticComplexMethod:
+    active: false
+  LongParameterList:
+    active: false
+  TooManyFunctions:
+    active: false
+  NestedBlockDepth:
+    active: false
+  ComplexCondition:
+    active: false
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    active: false
+  ReturnCount:
+    active: false
+  ThrowsCount:
+    active: false
+  LoopWithTooManyJumpStatements:
+    active: false
+  FunctionOnlyReturningConstant:
+    active: false
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false

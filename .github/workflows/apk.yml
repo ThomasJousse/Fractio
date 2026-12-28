@@ -55,12 +55,12 @@ jobs:
             echo "::warning::Pas de clé de signature : APK signé avec la clé de debug (test seulement)."
           fi
 
-      - name: Tests et APK
+      - name: Tests, analyse statique et APK
         env:
           FRACTIO_KEYSTORE_PASSWORD: ${{ secrets.FRACTIO_KEYSTORE_PASSWORD }}
           FRACTIO_KEY_ALIAS: ${{ secrets.FRACTIO_KEY_ALIAS }}
           FRACTIO_KEY_PASSWORD: ${{ secrets.FRACTIO_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleRelease -PversionCode=${{ github.run_number }}
+        run: ./gradlew --no-daemon :core:detekt :app:detekt :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleRelease -PversionCode=${{ github.run_number }}
 
       - name: Captures d'écran (journal)
         if: ${{ !cancelled() && contains(github.event.head_commit.message, '[captures]') }}
@@ -79,7 +79,9 @@ jobs:
           name: rapports-tests
           path: |
             core/build/reports/tests/
+            core/build/reports/detekt/
             app/build/reports/tests/
+            app/build/reports/detekt/
             app/build/reports/lint-results-*.html
 
       - name: Renommer l'APK

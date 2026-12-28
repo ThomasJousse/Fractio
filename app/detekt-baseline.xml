@@ -1,0 +1,13 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>InstanceOfCheckForException:RouteurBoucle.kt$RouteurBoucle$e is Erreur</ID>
+    <ID>SwallowedException:DetecteurAppel.kt$DetecteurAppel$e: SecurityException</ID>
+    <ID>SwallowedException:MiseAJour.kt$MiseAJour$e: Exception</ID>
+    <ID>UnusedParameter:RouteurParseurs.kt$departDefaut: PointGps</ID>
+    <ID>UseCheckOrError:ReglagesSauvegardeMaj.kt$throw IllegalStateException("Impossible d'ouvrir le fichier en lecture.")</ID>
+    <ID>UseCheckOrError:ReglagesSauvegardeMaj.kt$throw IllegalStateException("Impossible d'ouvrir le fichier en écriture.")</ID>
+    <ID>UseRequire:ReglagesSauvegardeMaj.kt$throw IllegalArgumentException("Ce fichier est trop volumineux pour être une sauvegarde Fractio.")</ID>
+  </CurrentIssues>
+</SmellBaseline>

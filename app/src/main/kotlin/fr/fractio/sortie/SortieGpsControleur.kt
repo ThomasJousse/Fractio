@@ -7,6 +7,7 @@ import fr.fractio.core.AnnoncesGps
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.GuidageGps
+import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import fr.fractio.core.Programme
 import fr.fractio.donnees.Reglages
@@ -16,6 +17,7 @@ import fr.fractio.gps.RouteurBoucle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /** Pilote le flux GPS, la calibration, les annonces directionnelles et les recalculs en sortie. */
@@ -28,6 +30,14 @@ internal class SortieGpsControleur(
     private val enAppel: () -> Boolean,
     private val direSecondaire: (String) -> Unit,
     private val reveiller: () -> Unit,
+    private val fluxGps: (Context) -> Flow<MesureGps> = CapteurGps::suivre,
+    private val recalculerRetour: suspend (
+        position: PointGps,
+        domicile: PointGps,
+        distanceRestanteCibleMetres: Double,
+        capActuelDegres: Double,
+        cleOrs: String,
+    ) -> ParcoursBoucle = RouteurBoucle::recalculerRetour,
 ) {
     private var jobGps: Job? = null
     private var jobRecalcul: Job? = null
@@ -46,7 +56,7 @@ internal class SortieGpsControleur(
     private suspend fun suivreGps(a: SortieActive, guidage: GuidageGps) {
         var derniereMesure: MesureGps? = null
         var derniereSauvegardeMs = SystemClock.elapsedRealtime()
-        CapteurGps.suivre(context).collect { mesure ->
+        fluxGps(context).collect { mesure ->
             if (!estActive(a)) return@collect
             val t = SystemClock.elapsedRealtime() - a.departElapsedMs
             val etat = a.programme.etatA(t)
@@ -123,12 +133,12 @@ internal class SortieGpsControleur(
         jobRecalcul?.cancel()
         jobRecalcul = scope.launch {
             try {
-                val nouveau = RouteurBoucle.recalculerRetour(
-                    position = position,
-                    domicile = domicile,
-                    distanceRestanteCibleMetres = distanceRestanteCibleMetres,
-                    capActuelDegres = capDegres,
-                    cleOrs = reglages.cleOrs,
+                val nouveau = recalculerRetour(
+                    position,
+                    domicile,
+                    distanceRestanteCibleMetres,
+                    capDegres,
+                    reglages.cleOrs,
                 )
                 if (!estActive(a)) return@launch
                 a.parcoursActif = nouveau

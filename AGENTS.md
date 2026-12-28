@@ -5,14 +5,14 @@
 - **Modules :**
   - `:core` — moteur métier pur Kotlin (séances, mise à plat, GPS, guidage, stats, sauvegarde JSON avec `kotlinx.serialization`), sans dépendance Android.
   - `:app` — application Android Jetpack Compose (Material 3), Room 2.6.1, osmdroid 6.1.20, Health Connect 1.1.0, Foreground Service audio/GPS (`SortieService`).
-- **Tests :** JUnit 4 (`:core`), Robolectric 4.14.1 + Compose UI Test (`:app`).
+- **Tests & qualité :** JUnit 4 (`:core`), Robolectric 4.14.1 + Compose UI Test (`:app`), Detekt 1.23.8 (`config/detekt/detekt.yml`, baseline temporaire `app/detekt-baseline.xml`).
 
 ## Commandes vérifiées
 Sous Windows PowerShell (avec `ANDROID_HOME` pointant sur le SDK Android, ex. `$env:LOCALAPPDATA\Android\Sdk`) :
-- Tests du moteur seul (sans SDK Android) :
-  `FRACTIO_SANS_ANDROID=1 ./gradlew :core:test`
-- Tests complets, lint release et APK release :
-  `.\gradlew.bat --no-daemon :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleRelease`
+- Tests et analyse statique du moteur seul (sans SDK Android) :
+  `FRACTIO_SANS_ANDROID=1 ./gradlew :core:detekt :core:test`
+- Vérification complète (analyse statique, tests, lint release et APK release) :
+  `.\gradlew.bat --no-daemon :core:detekt :app:detekt :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleRelease`
 
 ## Invariants d'architecture
 1. **`:core` reste pur Kotlin sans Android :** toute logique métier (modèle, calcul de durée, guidage, stats, sauvegarde JSON) vit dans `:core` et est testée sans SDK Android.
