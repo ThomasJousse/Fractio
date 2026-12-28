@@ -3,6 +3,7 @@ package fr.fractio
 import android.app.Application
 import fr.fractio.donnees.Depot
 import fr.fractio.donnees.Reglages
+import fr.fractio.sante.SyncSanteConnect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,6 +16,8 @@ class FractioAppli : Application() {
         private set
     lateinit var reglages: Reglages
         private set
+    lateinit var syncSanteConnect: SyncSanteConnect
+        internal set
 
     /** Pour les enregistrements qui doivent aller au bout même si l'écran se ferme. */
     val scopeAppli = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -23,6 +26,7 @@ class FractioAppli : Application() {
         super.onCreate()
         reglages = Reglages(this)
         depot = Depot(this, scopeAppli)
+        syncSanteConnect = SyncSanteConnect(this)
     }
 
     override fun onTerminate() {

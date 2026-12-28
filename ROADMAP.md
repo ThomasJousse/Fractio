@@ -13,8 +13,8 @@
 - [x] Couvrir tous les cas normaux et limites par des tests unitaires dédiés (conversion, durée nulle, distance présente/absente, permission partielle, erreur/révocation, idempotence)
 
 ## Lot 3 — Ajouter la section Santé Connect dans les Réglages et l'envoi manuel dans le Journal
-- [ ] Créer `ReglagesSanteConnect.kt` et l'afficher dans `EcranReglages.kt` : interrupteur d'activation, demande de permissions, état lisible (y compris distance non autorisée ou Santé Connect à installer/mettre à jour), rafraîchissement au retour (`compteurRetours()`) et bouton « Ouvrir Santé Connect »
-- [ ] Ajouter le bouton « Envoyer vers Santé Connect » dans la fiche dépliée d'une sortie (`EcranJournal.kt`, `JournalLigne.kt`, `JournalDetailsSortie.kt`) pour toute sortie de durée > 0, avec état de chargement anti-double-clic et retour visuel clair
+- [x] Créer `ReglagesSanteConnect.kt` et l'afficher dans `EcranReglages.kt` : interrupteur d'activation, demande de permissions, état lisible (y compris distance non autorisée ou Santé Connect à installer/mettre à jour), rafraîchissement au retour (`compteurRetours()`) et bouton « Ouvrir Santé Connect »
+- [x] Ajouter le bouton « Envoyer vers Santé Connect » dans la fiche dépliée d'une sortie (`EcranJournal.kt`, `JournalLigne.kt`, `JournalDetailsSortie.kt`) pour toute sortie de durée > 0, avec état de chargement anti-double-clic et retour visuel clair
 
 ## Lot 4 — Déclencher l'envoi automatique en fin de sortie terminée et vérifier la release
 - [ ] Déclencher l'envoi Santé Connect automatiquement uniquement pour les sorties réellement terminées (`terminee == true` et `dureeSecondes > 0`) quand le réglage est activé, après sauvegarde réussie et affichage de l'écran de fin, avant la fermeture de `SortieService` avec court délai plafond non bloquant (`SortieExecution.kt`, `SortieService.kt`)

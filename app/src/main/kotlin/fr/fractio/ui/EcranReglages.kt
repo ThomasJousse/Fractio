@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -83,6 +84,7 @@ private fun Contenu() {
     SectionAnnonces()
     SectionBatterie()
     SectionAutorisations()
+    SectionSanteConnect()
     SectionSauvegarde()
     SectionMiseAJour()
     Text(
@@ -135,6 +137,7 @@ internal fun SectionReglages(titre: String, contenu: @Composable ColumnScope.() 
         "Annonces" -> Triple(Icons.Default.Notifications, Washi.sakuraPale, Washi.ume)
         "Batterie" -> Triple(Icons.Default.Info, Washi.kuchinashiPale, Washi.kuchinashiFonce)
         "Autorisations" -> Triple(Icons.Default.Lock, Washi.mizuPale, Washi.mizuFonce)
+        "Santé Connect" -> Triple(Icons.Default.Favorite, Washi.sangoPale, Washi.sangoFonce)
         "Sauvegarde" -> Triple(Icons.Default.Share, Washi.matchaPale, Washi.matchaFonce)
         else -> Triple(Icons.Default.Refresh, Washi.fujiPale, Washi.fujiFonce)
     }

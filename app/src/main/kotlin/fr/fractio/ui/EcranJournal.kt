@@ -43,13 +43,17 @@ import fr.fractio.core.GeometrieGps
 import fr.fractio.core.JournalFiltres
 import fr.fractio.core.Sortie
 import fr.fractio.gps.PartageGpx
+import fr.fractio.sante.ResultatSyncSanteConnect
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun EcranJournal(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val depot = context.appli.depot
+    val syncSanteConnect = context.appli.syncSanteConnect
     val journal by depot.journal.collectAsStateWithLifecycle(initialValue = null)
     val profilVitesses by context.appli.reglages.profilVitesses.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -57,6 +61,8 @@ fun EcranJournal(modifier: Modifier = Modifier) {
     var aSupprimer by remember { mutableStateOf<Sortie?>(null) }
     var aEnregistrerBoucle by remember { mutableStateOf<Sortie?>(null) }
     var aModifierRessenti by remember { mutableStateOf<Sortie?>(null) }
+    var envoisSanteEnCours by remember { mutableStateOf(emptySet<String>()) }
+    var retoursSanteConnect by remember { mutableStateOf<Map<String, EtatRetourSanteConnect>>(emptyMap()) }
     var sortieOuverte by rememberSaveable { mutableStateOf<String?>(null) }
     var filtreActif by rememberSaveable { mutableStateOf(FiltreJournal.TOUTES) }
 
@@ -169,7 +175,42 @@ fun EcranJournal(modifier: Modifier = Modifier) {
                             LigneJournal(
                                 sortie = sortie,
                                 ouverte = ouverte,
+                                envoiSanteEnCours = sortie.id in envoisSanteEnCours,
+                                retourSanteConnect = retoursSanteConnect[sortie.id],
                                 onBasculer = { sortieOuverte = if (ouverte) null else sortie.id },
+                                onEnvoyerSanteConnect = {
+                                    if (sortie.id !in envoisSanteEnCours) {
+                                        envoisSanteEnCours = envoisSanteEnCours + sortie.id
+                                        retoursSanteConnect = retoursSanteConnect - sortie.id
+                                        scope.launch {
+                                            try {
+                                                val resultat = withContext(Dispatchers.IO) {
+                                                    syncSanteConnect.envoyerSortie(sortie)
+                                                }
+                                                val ok = resultat is ResultatSyncSanteConnect.Envoye
+                                                val texte = messageResultatSanteConnect(
+                                                    resultat = resultat,
+                                                    avaitDistance = (sortie.distanceMetres ?: 0) > 0,
+                                                )
+                                                retoursSanteConnect = retoursSanteConnect + (
+                                                    sortie.id to EtatRetourSanteConnect(ok = ok, message = texte)
+                                                )
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                Log.w("FractioJournal", "Échec de l'envoi vers Santé Connect (${e::class.simpleName})")
+                                                retoursSanteConnect = retoursSanteConnect + (
+                                                    sortie.id to EtatRetourSanteConnect(
+                                                        ok = false,
+                                                        message = "Impossible d'envoyer la sortie vers Santé Connect.",
+                                                    )
+                                                )
+                                            } finally {
+                                                envoisSanteEnCours = envoisSanteEnCours - sortie.id
+                                            }
+                                        }
+                                    }
+                                },
                                 onModifierRessenti = { aModifierRessenti = sortie },
                                 onEnregistrerBoucle = { aEnregistrerBoucle = sortie },
                                 onExporterGpx = {

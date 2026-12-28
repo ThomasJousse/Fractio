@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,11 +30,19 @@ import fr.fractio.core.ExportGpx
 import fr.fractio.core.Sortie
 import fr.fractio.core.TraceAllureUtil
 
+internal data class EtatRetourSanteConnect(
+    val ok: Boolean,
+    val message: String,
+)
+
 @Composable
 internal fun DetailsSortie(
     sortie: Sortie,
     vitesseMoy: Double?,
     allureMoy: String?,
+    envoiSanteEnCours: Boolean,
+    retourSanteConnect: EtatRetourSanteConnect?,
+    onEnvoyerSanteConnect: () -> Unit,
     onModifierRessenti: () -> Unit,
     onEnregistrerBoucle: () -> Unit,
     onExporterGpx: () -> Unit,
@@ -127,6 +137,41 @@ internal fun DetailsSortie(
                         Spacer(Modifier.width(6.dp))
                         Text("Exporter en GPX", maxLines = 1)
                     }
+                }
+            }
+        }
+
+        if (sortie.dureeSecondes > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                    onClick = onEnvoyerSanteConnect,
+                    enabled = !envoiSanteEnCours,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (envoiSanteEnCours) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Envoi vers Santé Connect…", maxLines = 1)
+                    } else {
+                        Icon(
+                            Icons.Default.Favorite,
+                            contentDescription = null,
+                            tint = Washi.sangoFonce,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Envoyer vers Santé Connect", maxLines = 1)
+                    }
+                }
+                retourSanteConnect?.let { retour ->
+                    Text(
+                        retour.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (retour.ok) Washi.matchaFonce else Washi.sangoFonce,
+                    )
                 }
             }
         }
