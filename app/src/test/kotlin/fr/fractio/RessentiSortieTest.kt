@@ -131,7 +131,7 @@ class RessentiSortieTest {
         attendre {
             compose.onAllNodesWithText("Modifier", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Modifier", useUnmergedTree = true).performClick()
+        compose.onNodeWithText("Modifier", useUnmergedTree = true).performScrollTo().performClick()
         attendre {
             compose.onAllNodesWithText("Enregistrer", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }

@@ -1,14 +1,27 @@
 package fr.fractio
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isFocusable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
 import fr.fractio.core.Etape
@@ -315,5 +328,86 @@ class FinSortieAnticipeeUiTest {
         assertTrue(
             compose.onAllNodesWithText("prévues", substring = true).fetchSemanticsNodes().isEmpty(),
         )
+    }
+
+    @Test
+    fun `bouton maintenir expose le role bouton et l action TalkBack sans casser le maintien tactile`() {
+        var arrets = 0
+        var validations = 0
+        val vue = SortieEnDirect.Vue.EnCours(
+            nomSeance = "Sortie quartier",
+            etat = programme.etatA(10_000L + 125_000L),
+            suivante = null,
+            nombreEtapes = programme.etapes.size,
+            enAppel = false,
+        )
+
+        compose.setContent {
+            ThemeFractio {
+                EcranSortie(
+                    vue = vue,
+                    onFermer = {},
+                    onTerminerEtValider = { validations++ },
+                    onArreterSansValider = { arrets++ },
+                )
+            }
+        }
+
+        val bouton = compose.onNodeWithText("Maintenir pour arrêter")
+        bouton.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        bouton.assert(hasClickAction())
+        bouton.assert(isFocusable())
+
+        // Un appui tactile bref ne doit toujours pas déclencher l'arrêt.
+        bouton.performClick()
+        compose.waitForIdle()
+        assertEquals(0, arrets)
+        assertEquals(0, validations)
+        assertTrue(compose.onAllNodesWithText("Terminer la sortie ?").fetchSemanticsNodes().isEmpty())
+
+        // L'action d'accessibilité TalkBack ouvre le même dialogue de confirmation.
+        bouton.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText("Terminer la sortie ?").assertIsDisplayed()
+        compose.onNodeWithText("Continuer").performClick()
+        compose.waitForIdle()
+        assertEquals(0, arrets)
+        assertEquals(0, validations)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `bouton maintenir repond au clavier avec la meme logique de securite`() {
+        var arrets = 0
+        var validations = 0
+        val vue = SortieEnDirect.Vue.EnCours(
+            nomSeance = "Sortie quartier",
+            etat = programme.etatA(10_000L + 125_000L),
+            suivante = null,
+            nombreEtapes = programme.etapes.size,
+            enAppel = false,
+        )
+
+        compose.setContent {
+            ThemeFractio {
+                EcranSortie(
+                    vue = vue,
+                    onFermer = {},
+                    onTerminerEtValider = { validations++ },
+                    onArreterSansValider = { arrets++ },
+                )
+            }
+        }
+
+        val bouton = compose.onNodeWithText("Maintenir pour arrêter")
+        bouton.requestFocus()
+        bouton.performKeyInput { pressKey(Key.Enter) }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Terminer la sortie ?").assertIsDisplayed()
+        compose.onNodeWithText("Terminer et valider la sortie").performClick()
+        compose.waitForIdle()
+        assertEquals(1, validations)
+        assertEquals(0, arrets)
     }
 }

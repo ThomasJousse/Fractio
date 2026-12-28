@@ -4,9 +4,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -42,7 +46,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -150,12 +163,34 @@ fun BoutonMaintenir(
     val progression = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val declenche by rememberUpdatedState(onDeclenche)
+    val interactionSource = remember { MutableInteractionSource() }
     var animation by remember { mutableStateOf<Job?>(null) }
     Box(
         modifier
             .height(64.dp)
             .clip(RoundedCornerShape(50))
             .background(fond)
+            .indication(interactionSource, LocalIndication.current)
+            .focusable(interactionSource = interactionSource)
+            .onKeyEvent { evenement ->
+                val toucheActivation = evenement.key == Key.Enter ||
+                    evenement.key == Key.NumPadEnter ||
+                    evenement.key == Key.Spacebar ||
+                    evenement.key == Key.DirectionCenter
+                if (toucheActivation && evenement.type == KeyEventType.KeyUp) {
+                    declenche()
+                    true
+                } else {
+                    false
+                }
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick(label = texte) {
+                    declenche()
+                    true
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {

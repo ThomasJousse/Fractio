@@ -50,9 +50,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
 
 @Composable
-fun EcranJournal(modifier: Modifier = Modifier) {
+fun EcranJournal(
+    modifier: Modifier = Modifier,
+    maintenantEpochMs: () -> Long = System::currentTimeMillis,
+) {
     val context = LocalContext.current
     val depot = context.appli.depot
     val syncSanteConnect = context.appli.syncSanteConnect
@@ -69,14 +74,22 @@ fun EcranJournal(modifier: Modifier = Modifier) {
     var filtreActif by rememberSaveable { mutableStateOf(FiltreJournal.TOUTES) }
     var periodeBilan by rememberSaveable { mutableStateOf(PeriodeBilan.TOUT) }
 
+    val retour = compteurRetours()
+    val horodatageCourantMs = remember(retour) { maintenantEpochMs() }
+    val dateReference = remember(horodatageCourantMs) {
+        val zone = ZoneId.systemDefault()
+        Instant.ofEpochMilli(horodatageCourantMs).atZone(zone).toLocalDate() to zone
+    }
+    val horodatageReferenceMs = remember(dateReference) { horodatageCourantMs }
+
     val liste = journal
     val comptages = remember(liste) { liste?.let(JournalFiltres::compter).orEmpty() }
     val listeFiltree = remember(liste, filtreActif) { liste?.let { JournalFiltres.filtrer(it, filtreActif) } }
-    val bilanGlobal = remember(liste, periodeBilan) {
-        if (liste.isNullOrEmpty()) null else CalculateurBilanGlobal.calculer(liste, periodeBilan, System.currentTimeMillis())
+    val bilanGlobal = remember(liste, periodeBilan, horodatageReferenceMs) {
+        if (liste.isNullOrEmpty()) null else CalculateurBilanGlobal.calculer(liste, periodeBilan, horodatageReferenceMs)
     }
-    val tendances = remember(liste, profilVitesses) {
-        if (liste.isNullOrEmpty()) null else AnalyseurTendancesJournal.calculer(liste, profilVitesses, System.currentTimeMillis())
+    val tendances = remember(liste, profilVitesses, horodatageReferenceMs) {
+        if (liste.isNullOrEmpty()) null else AnalyseurTendancesJournal.calculer(liste, profilVitesses, horodatageReferenceMs)
     }
     val sousTitre = remember(liste, listeFiltree, filtreActif) {
         when {
@@ -145,6 +158,7 @@ fun EcranJournal(modifier: Modifier = Modifier) {
                                 periodeActive = periodeBilan,
                                 onChoixPeriode = { periodeBilan = it },
                                 modifier = Modifier.padding(horizontal = 16.dp),
+                                maintenantEpochMs = horodatageReferenceMs,
                             )
                         }
                     }

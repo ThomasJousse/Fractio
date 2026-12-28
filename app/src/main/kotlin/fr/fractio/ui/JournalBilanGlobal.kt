@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,10 +54,10 @@ private fun formaterDistanceBilan(metres: Long): String =
 private fun formaterDureeBilan(secondes: Long): String =
     Duree.courte(secondes.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
 
-private fun formaterDateRecord(epochMs: Long): String {
+private fun formaterDateRecord(epochMs: Long, maintenantEpochMs: Long): String {
     val zone = ZoneId.systemDefault()
     val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
-    val anneeCourante = Instant.now().atZone(zone).year
+    val anneeCourante = Instant.ofEpochMilli(maintenantEpochMs).atZone(zone).year
     return if (date.year == anneeCourante) {
         formaterDateCourte(date)
     } else {
@@ -64,8 +65,8 @@ private fun formaterDateRecord(epochMs: Long): String {
     }
 }
 
-private fun formaterDetailRecord(record: RecordSortie): String =
-    "${record.nomSeance} · ${formaterDateRecord(record.debutEpochMs)}"
+private fun formaterDetailRecord(record: RecordSortie, maintenantEpochMs: Long): String =
+    "${record.nomSeance} · ${formaterDateRecord(record.debutEpochMs, maintenantEpochMs)}"
 
 private fun plurielSorties(nombre: Int): String =
     if (nombre <= 1) "$nombre sortie" else "$nombre sorties"
@@ -79,6 +80,7 @@ internal fun CarteBilanGlobal(
     periodeActive: PeriodeBilan,
     onChoixPeriode: (PeriodeBilan) -> Unit,
     modifier: Modifier = Modifier,
+    maintenantEpochMs: Long = System.currentTimeMillis(),
 ) {
     var detailsOuverts by rememberSaveable { mutableStateOf(false) }
 
@@ -89,8 +91,7 @@ internal fun CarteBilanGlobal(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
-            Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            Modifier.padding(start = 14.dp, end = 14.dp, top = 0.dp, bottom = 8.dp),
         ) {
             EnteteBilanGlobal(
                 detailsOuverts = detailsOuverts,
@@ -104,7 +105,7 @@ internal fun CarteBilanGlobal(
                 else -> Unit
             }
             AnimatedVisibility(visible = detailsOuverts && !bilan.estVide) {
-                DetailsBilanGlobal(bilan)
+                DetailsBilanGlobal(bilan, maintenantEpochMs)
             }
         }
     }
@@ -116,16 +117,31 @@ private fun EnteteBilanGlobal(
     afficherToggle: Boolean,
     onBasculer: () -> Unit,
 ) {
+    val actionLibelle = if (detailsOuverts) "Réduire le bilan global" else "Afficher tous les indicateurs du bilan"
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (afficherToggle) Modifier.clickable(onClick = onBasculer) else Modifier),
+            .heightIn(min = 48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .then(
+                if (afficherToggle) {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = actionLibelle,
+                        onClick = onBasculer,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             "Tableau de bord global",
             style = MaterialTheme.typography.titleMedium,
             color = Washi.sumi,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (afficherToggle) {
@@ -137,7 +153,7 @@ private fun EnteteBilanGlobal(
             )
             Icon(
                 imageVector = if (detailsOuverts) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                contentDescription = if (detailsOuverts) "Réduire le bilan global" else "Afficher tous les indicateurs du bilan",
+                contentDescription = actionLibelle,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
@@ -150,31 +166,53 @@ private fun SelecteurPeriodeBilan(
     periodeActive: PeriodeBilan,
     onChoix: (PeriodeBilan) -> Unit,
 ) {
-    Surface(
+    Box(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(50),
-        color = Washi.papierFonce,
+        contentAlignment = Alignment.Center,
     ) {
-        Row(Modifier.padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Surface(
+            Modifier
+                .matchParentSize()
+                .padding(vertical = 5.dp),
+            shape = RoundedCornerShape(50),
+            color = Washi.papierFonce,
+        ) {}
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             for (periode in PeriodeBilan.entries) {
                 val actif = periode == periodeActive
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(if (actif) Washi.sumi else Color.Transparent)
                         .clickable(role = Role.Tab, onClick = { onChoix(periode) })
-                        .semantics { selected = actif }
-                        .padding(vertical = 6.dp),
+                        .semantics { selected = actif },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        periode.libelle,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (actif) Washi.papier else Washi.sumiDoux,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (actif) Washi.sumi else Color.Transparent)
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            periode.libelle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (actif) Washi.papier else Washi.sumiDoux,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -294,8 +332,8 @@ private fun TuileCompacteBilan(
 }
 
 @Composable
-private fun DetailsBilanGlobal(bilan: BilanGlobal) {
-    val metriques = construireMetriquesBilanGlobal(bilan)
+private fun DetailsBilanGlobal(bilan: BilanGlobal, maintenantEpochMs: Long) {
+    val metriques = construireMetriquesBilanGlobal(bilan, maintenantEpochMs)
     Column(
         Modifier.padding(top = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -325,7 +363,7 @@ private fun DetailsBilanGlobal(bilan: BilanGlobal) {
 }
 
 @Composable
-private fun construireMetriquesBilanGlobal(bilan: BilanGlobal): List<MetriqueCarte> = buildList {
+private fun construireMetriquesBilanGlobal(bilan: BilanGlobal, maintenantEpochMs: Long): List<MetriqueCarte> = buildList {
     if (bilan.aDonneesGps) {
         add(
             MetriqueCarte(
@@ -410,7 +448,7 @@ private fun construireMetriquesBilanGlobal(bilan: BilanGlobal): List<MetriqueCar
             MetriqueCarte(
                 libelle = "Record distance",
                 valeur = GeometrieGps.formaterDistance(record.valeur),
-                detail = formaterDetailRecord(record),
+                detail = formaterDetailRecord(record, maintenantEpochMs),
                 fond = Washi.kuchinashiPale,
                 accent = Washi.kuchinashiFonce,
             ),
@@ -422,7 +460,7 @@ private fun construireMetriquesBilanGlobal(bilan: BilanGlobal): List<MetriqueCar
             MetriqueCarte(
                 libelle = "Record durée",
                 valeur = Duree.courte(record.valeur),
-                detail = formaterDetailRecord(record),
+                detail = formaterDetailRecord(record, maintenantEpochMs),
                 fond = Washi.sangoPale,
                 accent = Washi.sangoFonce,
             ),
