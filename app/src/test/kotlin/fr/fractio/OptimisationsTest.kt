@@ -17,6 +17,7 @@ import fr.fractio.core.PassageKm
 import fr.fractio.core.PointGps
 import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
+import fr.fractio.core.Sortie
 import fr.fractio.donnees.Depot
 import fr.fractio.donnees.Reglages
 import fr.fractio.maj.MiseAJour
@@ -43,6 +44,18 @@ import java.time.Duration
 class OptimisationsTest {
 
     private val appli: FractioAppli = ApplicationProvider.getApplicationContext()
+
+    /** Attend que l'écriture asynchrone Room apparaisse dans le journal (jusqu'à 5 s). */
+    private fun attendreJournal(condition: (List<Sortie>) -> Boolean): List<Sortie> {
+        val limiteNs = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < limiteNs) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            val sorties = runBlocking { appli.depot.journal.first() }
+            if (condition(sorties)) return sorties
+            Thread.sleep(20)
+        }
+        return runBlocking { appli.depot.journal.first() }
+    }
 
     @Test
     fun `depot resout le catalogue et copie avec nom unique`() = runBlocking {
@@ -98,12 +111,9 @@ class OptimisationsTest {
             .startCommand(0, 1)
         assertNotNull(service.get())
 
-        repeat(40) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
-        }
+        val sorties = attendreJournal { liste -> liste.any { it.nomSeance == "Reprise finie" && it.terminee } }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
-        val sorties = runBlocking { appli.depot.journal.first() }
         assertTrue("La sortie reprise après fin doit être enregistrée", sorties.any { it.nomSeance == "Reprise finie" && it.terminee })
         assertNull(appli.reglages.sortieEnCours)
         assertTrue(SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie)
@@ -238,12 +248,10 @@ class OptimisationsTest {
             .create()
             .startCommand(0, 1)
 
-        repeat(40) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
-        }
+        val sorties = attendreJournal { liste -> liste.any { it.debutEpochMs == 1765000000123L } }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
-        val sortie = runBlocking { appli.depot.journal.first() }.firstOrNull { it.debutEpochMs == 1765000000123L }
+        val sortie = sorties.firstOrNull { it.debutEpochMs == 1765000000123L }
         assertNotNull("La sortie reprise avec stats doit être enregistrée", sortie)
         assertEquals(2340, sortie!!.distanceMetres)
         assertEquals(2, sortie.stats?.kilometres?.size)
