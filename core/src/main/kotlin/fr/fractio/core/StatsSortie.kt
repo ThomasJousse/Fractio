@@ -122,6 +122,7 @@ class AccumulateurStatsSortie(
 
     private var dernierPoint: PointGps? = null
     private var dernierInstantMs: Long = -1L
+    private var dernierEcouleSeanceS: Double = -1.0
     private var distanceTotaleM: Double = 0.0
 
     // Fenêtre glissante pour une vitesse max réaliste (sans pic GPS ponctuel)
@@ -162,7 +163,7 @@ class AccumulateurStatsSortie(
         ecouleSeanceSecondes: Double,
         allureCourante: Allure?,
     ) {
-        if (precisionMetres > PRECISION_MAX_M) return
+        if (ecouleSeanceSecondes < 0.0 || precisionMetres > PRECISION_MAX_M) return
 
         // Altitude lissée (EMA + seuil 4 m)
         if (altitudeMetres != null && precisionMetres <= PRECISION_ALTITUDE_MAX_M) {
@@ -189,59 +190,72 @@ class AccumulateurStatsSortie(
         }
 
         val prec = dernierPoint
-        if (prec != null && dernierInstantMs >= 0L) {
-            val dtS = (instantElapsedMs - dernierInstantMs) / 1000.0
-            val d = GeometrieGps.distanceMetres(prec, point)
-            if (dtS > 0.2 && d >= 2.0) {
-                val vMs = d / dtS
-                if (vMs <= VITESSE_MAX_PLAUSIBLE_MS) {
-                    val distAvant = distanceTotaleM
-                    distanceTotaleM += d
+        if (prec == null || dernierInstantMs < 0L) {
+            dernierPoint = point
+            dernierInstantMs = instantElapsedMs
+            dernierEcouleSeanceS = ecouleSeanceSecondes
+            return
+        }
 
-                    // Par allure
-                    if (allureCourante != null && precisionMetres <= PRECISION_ALLURE_MAX_M && dtS <= 20.0) {
-                        val vKmh = vMs * 3.6
-                        if (vKmh in ProfilVitesses.bornesPlausibles(allureCourante)) {
-                            distParAllure[allureCourante] = (distParAllure[allureCourante] ?: 0.0) + d
-                            tempsGpsParAllure[allureCourante] = (tempsGpsParAllure[allureCourante] ?: 0.0) + dtS
-                        }
-                    }
+        val dtS = (instantElapsedMs - dernierInstantMs) / 1000.0
+        val d = GeometrieGps.distanceMetres(prec, point)
+        if (dtS > 0.2 && d >= SEUIL_DEPLACEMENT_MIN_M) {
+            val vMs = d / dtS
+            if (vMs <= VITESSE_MAX_PLAUSIBLE_MS) {
+                val distAvant = distanceTotaleM
+                distanceTotaleM += d
 
-                    // Vitesse max soutenue sur fenêtre glissante >= 12 s et >= 25 m
-                    fenetreVitesse.addLast(SegmentGlissant(d, dtS))
-                    var sumT = fenetreVitesse.sumOf { it.dureeS }
-                    while (fenetreVitesse.size > 1 && sumT - fenetreVitesse.first().dureeS >= FENETRE_POINTE_S) {
-                        sumT -= fenetreVitesse.removeFirst().dureeS
-                    }
-                    val sumD = fenetreVitesse.sumOf { it.distanceM }
-                    if (sumT >= FENETRE_POINTE_S && sumD >= DISTANCE_MIN_POINTE_M) {
-                        val vKmh = (sumD / sumT) * 3.6
-                        if (vKmh <= VITESSE_MAX_AFFICHEE_KMH) {
-                            val actuelle = vitesseMaxKmh
-                            if (actuelle == null || vKmh > actuelle) vitesseMaxKmh = vKmh
-                        }
-                    }
-
-                    // Franchissement d'un ou plusieurs kilomètres complets (interpolation linéaire)
-                    while (distanceTotaleM >= prochainKm * 1000.0) {
-                        val cibleM = prochainKm * 1000.0
-                        val frac = ((cibleM - distAvant) / d).coerceIn(0.0, 1.0)
-                        val tPassageS = (ecouleSeanceSecondes - dtS) + frac * dtS
-                        val dureeKmS = (tPassageS - tempsDebutKmS).roundToInt().coerceAtLeast(1)
-                        val vitesseKm = (3600.0 / dureeKmS * 10.0).roundToInt() / 10.0
-                        val altActuelle = altitudeLissee
-                        val altDeb = altitudeDebutKm
-                        val dAlt = if (altActuelle != null && altDeb != null) (altActuelle - altDeb).roundToInt() else null
-                        kilometres.add(PassageKm(prochainKm, dureeKmS, vitesseKm, dAlt))
-                        tempsDebutKmS = tPassageS
-                        altitudeDebutKm = altActuelle
-                        prochainKm++
+                // Par allure
+                if (allureCourante != null && precisionMetres <= PRECISION_ALLURE_MAX_M && dtS <= 20.0) {
+                    val vKmh = vMs * 3.6
+                    if (vKmh in ProfilVitesses.bornesPlausibles(allureCourante)) {
+                        distParAllure[allureCourante] = (distParAllure[allureCourante] ?: 0.0) + d
+                        tempsGpsParAllure[allureCourante] = (tempsGpsParAllure[allureCourante] ?: 0.0) + dtS
                     }
                 }
+
+                // Vitesse max soutenue sur fenêtre glissante >= 12 s et >= 25 m
+                fenetreVitesse.addLast(SegmentGlissant(d, dtS))
+                var sumT = fenetreVitesse.sumOf { it.dureeS }
+                while (fenetreVitesse.size > 1 && sumT - fenetreVitesse.first().dureeS >= FENETRE_POINTE_S) {
+                    sumT -= fenetreVitesse.removeFirst().dureeS
+                }
+                val sumD = fenetreVitesse.sumOf { it.distanceM }
+                if (sumT >= FENETRE_POINTE_S && sumD >= DISTANCE_MIN_POINTE_M) {
+                    val vKmh = (sumD / sumT) * 3.6
+                    if (vKmh <= VITESSE_MAX_AFFICHEE_KMH) {
+                        val actuelle = vitesseMaxKmh
+                        if (actuelle == null || vKmh > actuelle) vitesseMaxKmh = vKmh
+                    }
+                }
+
+                // Franchissement d'un ou plusieurs kilomètres complets (interpolation linéaire)
+                val tDebutSeg = if (dernierEcouleSeanceS >= 0.0) {
+                    dernierEcouleSeanceS
+                } else {
+                    (ecouleSeanceSecondes - dtS).coerceAtLeast(0.0)
+                }
+                val dtSeanceS = (ecouleSeanceSecondes - tDebutSeg).coerceAtLeast(0.0)
+                while (distanceTotaleM >= prochainKm * 1000.0) {
+                    val cibleM = prochainKm * 1000.0
+                    val frac = ((cibleM - distAvant) / d).coerceIn(0.0, 1.0)
+                    val tPassageS = (tDebutSeg + frac * dtSeanceS).coerceAtLeast(tempsDebutKmS)
+                    val dureeKmS = (tPassageS - tempsDebutKmS).roundToInt().coerceAtLeast(1)
+                    val vitesseKm = (3600.0 / dureeKmS * 10.0).roundToInt() / 10.0
+                    val altActuelle = altitudeLissee
+                    val altDeb = altitudeDebutKm
+                    val dAlt = if (altActuelle != null && altDeb != null) (altActuelle - altDeb).roundToInt() else null
+                    kilometres.add(PassageKm(prochainKm, dureeKmS, vitesseKm, dAlt))
+                    tempsDebutKmS = tPassageS
+                    altitudeDebutKm = altActuelle
+                    prochainKm++
+                }
+
+                dernierPoint = point
+                dernierInstantMs = instantElapsedMs
+                dernierEcouleSeanceS = ecouleSeanceSecondes
             }
         }
-        dernierPoint = point
-        dernierInstantMs = instantElapsedMs
     }
 
     fun construire(dureeCourueSecondes: Int, terminee: Boolean, distanceFinaleMetres: Int? = null): StatsSortie {
@@ -298,6 +312,7 @@ class AccumulateurStatsSortie(
         private const val PRECISION_MAX_M = 35f
         private const val PRECISION_ALLURE_MAX_M = 25f
         private const val PRECISION_ALTITUDE_MAX_M = 25f
+        private const val SEUIL_DEPLACEMENT_MIN_M = 2.0
         private const val VITESSE_MAX_PLAUSIBLE_MS = 12.0
         private const val VITESSE_MAX_AFFICHEE_KMH = 26.0
         private const val FENETRE_POINTE_S = 12.0

@@ -114,4 +114,69 @@ class StatsSortieTest {
         val relu = Sauvegarde.lire(Sauvegarde.ecrire(fichier))
         assertEquals(stats, relu.journal.single().stats)
     }
+
+    @Test
+    fun `points avant le depart sont ignores et le premier split reste exact`() {
+        val programme = Programme(seance.miseAPlat())
+        val acc = AccumulateurStatsSortie(programme, avecGuidageGps = true)
+
+        // Points pendant le compte à rebours (temps séance négatif) : doivent être ignorés
+        var pos = PointGps(48.8566, 2.3522)
+        for (i in 0..4) {
+            pos = GeometrieGps.deplacer(pos, 50.0, 90.0)
+            acc.enregistrerPoint(
+                point = pos,
+                precisionMetres = 5f,
+                altitudeMetres = 40.0 + i * 5.0,
+                instantElapsedMs = i * 2_000L,
+                ecouleSeanceSecondes = -10.0 + i * 2.0,
+                allureCourante = null,
+            )
+        }
+        assertEquals(0, acc.distanceParcourueMetres)
+        val statsAvantDepart = acc.construire(dureeCourueSecondes = 0, terminee = false)
+        assertTrue(statsAvantDepart.trace.isEmpty())
+        assertTrue(statsAvantDepart.kilometres.isEmpty())
+        assertNull(statsAvantDepart.denivelePositifMetres)
+
+        // Départ réel : 1200 m à 3 m/s (333 s pour le 1er km)
+        var tMs = 10_000L
+        for (sec in 0..400 step 2) {
+            if (sec > 0) pos = GeometrieGps.deplacer(pos, 6.0, 90.0)
+            acc.enregistrerPoint(
+                point = pos,
+                precisionMetres = 5f,
+                altitudeMetres = 50.0,
+                instantElapsedMs = tMs,
+                ecouleSeanceSecondes = sec.toDouble(),
+                allureCourante = Allure.FOOTING,
+            )
+            tMs += 2_000L
+        }
+        val stats = acc.construire(dureeCourueSecondes = 400, terminee = false)
+        assertTrue(acc.distanceParcourueMetres in 1190..1210, "dist=${acc.distanceParcourueMetres}")
+        assertEquals(1, stats.kilometres.size)
+        assertTrue(stats.kilometres[0].dureeSecondes in 330..336, "split1=${stats.kilometres[0].dureeSecondes}")
+    }
+
+    @Test
+    fun `marche lente a 1 Hz accumule la distance sans perte`() {
+        val programme = Programme(seance.miseAPlat())
+        val acc = AccumulateurStatsSortie(programme, avecGuidageGps = true)
+
+        var pos = PointGps(48.8566, 2.3522)
+        // 200 s à 1,4 m/s (~5 km/h), 1 point par seconde (< 2 m entre deux ticks consécutifs)
+        for (sec in 0..200) {
+            if (sec > 0) pos = GeometrieGps.deplacer(pos, 1.4, 0.0)
+            acc.enregistrerPoint(
+                point = pos,
+                precisionMetres = 5f,
+                altitudeMetres = null,
+                instantElapsedMs = 10_000L + sec * 1_000L,
+                ecouleSeanceSecondes = sec.toDouble(),
+                allureCourante = Allure.MARCHE,
+            )
+        }
+        assertTrue(acc.distanceParcourueMetres in 275..285, "distMarche=${acc.distanceParcourueMetres}")
+    }
 }

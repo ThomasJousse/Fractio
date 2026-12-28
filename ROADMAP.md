@@ -6,9 +6,9 @@
 - [x] Activer `exportSchema = true` dans `BaseDeDonnees.kt` et ajouter un test Robolectric couvrant les migrations Room `MIGRATION_1_2` et `MIGRATION_2_3`
 
 ## Lot 2 — Fiabiliser le suivi en direct (GPS, carte et recalcul de boucle)
-- [ ] Ignorer l'accumulation GPS pendant le compte à rebours de 10 s et unifier la source de distance (`SortieService.kt`, `StatsSortie.kt`) afin de corriger la distance totale et les splits
-- [ ] Séparer dans `CarteBoucle.kt` la mise à jour du tracé (uniquement quand `parcours` change) de celle du point coureur pour éviter les recompositions coûteuses en direct
-- [ ] Annuler la requête précédente en cas de double appui sur « Autre boucle » (`EcranDepartBoucle.kt`) et sécuriser `guidage.recalculEnCours` avec un bloc `finally` (`SortieService.kt`)
+- [x] Ignorer l'accumulation GPS pendant le compte à rebours de 10 s et unifier la source de distance (`SortieService.kt`, `StatsSortie.kt`) afin de corriger la distance totale et les splits
+- [x] Séparer dans `CarteBoucle.kt` la mise à jour du tracé (uniquement quand `parcours` change) de celle du point coureur pour éviter les recompositions coûteuses en direct
+- [x] Annuler la requête précédente en cas de double appui sur « Autre boucle » (`EcranDepartBoucle.kt`) et sécuriser `guidage.recalculEnCours` avec un bloc `finally` (`SortieService.kt`)
 
 ## Lot 3 — Préserver l'état de l'app, le suivi des séances et la sauvegarde complète
 - [ ] Persister les séances adaptées (`adapt-*` dans `Depot.kt`), `parcoursADemarrer` (`MainActivity.kt`), ainsi que les stats et la distance déjà parcourue lors de la reprise (`SortieService.kt` / `Reprise`) pour résister à une recréation du processus par Android

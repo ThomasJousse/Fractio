@@ -38,6 +38,7 @@ import fr.fractio.core.miseAPlat
 import fr.fractio.gps.CapteurGps
 import fr.fractio.gps.MesureGps
 import fr.fractio.gps.RouteurBoucle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,7 @@ class SortieService : Service() {
     private var boucle: Job? = null
     private var jobGps: Job? = null
     private var jobRecalcul: Job? = null
+    private var compteurRecalcul = 0L
     private var jobFin: Job? = null
     private var sessionId = 0L
     private var active: Active? = null
@@ -299,11 +301,12 @@ class SortieService : Service() {
             if (active !== a) return@collect
             val t = ecoule(a)
             val etat = a.programme.etatA(t)
+            if (etat !is Programme.Etat.EnCours) return@collect
             val ecouleSeanceMs = (t - COMPTE_A_REBOURS_SECONDES * 1000L).coerceAtLeast(0L)
             val ecouleSeanceS = (ecouleSeanceMs / 1000L).toInt()
-            val allureCourante = (etat as? Programme.Etat.EnCours)?.etape?.allure
+            val allureCourante = etat.etape.allure
 
-            // Alimente les stats détaillées (vitesse max, dénivelé, passages au km, tracé, allures)
+            // Alimente les stats détaillées (source unique de distance, vitesse max, dénivelé, passages au km, tracé, allures)
             a.stats.enregistrerPoint(
                 point = mesure.point,
                 precisionMetres = mesure.precisionMetres,
@@ -315,7 +318,7 @@ class SortieService : Service() {
 
             // Alimente la calibration par allure sur les segments propres pendant la course
             val prec = derniereMesure
-            if (prec != null && allureCourante != null) {
+            if (prec != null) {
                 val dtS = (mesure.instantElapsedMs - prec.instantElapsedMs) / 1000.0
                 val d = GeometrieGps.distanceMetres(prec.point, mesure.point)
                 a.calibration.enregistrerSegment(allureCourante, d, dtS, mesure.precisionMetres)
@@ -356,7 +359,12 @@ class SortieService : Service() {
         capDegres: Double,
         estAjustement: Boolean,
     ) {
-        val domicile = a.domicile ?: return
+        val domicile = a.domicile ?: run {
+            guidage.recalculEnCours = false
+            reveil?.complete(Unit)
+            return
+        }
+        val idRecalcul = ++compteurRecalcul
         jobRecalcul?.cancel()
         jobRecalcul = scope.launch {
             try {
@@ -376,11 +384,16 @@ class SortieService : Service() {
                         if (estAjustement) AnnoncesGps.ajustementFinBoucle() else AnnoncesGps.parcoursRecalcule(),
                     )
                 }
-                reveil?.complete(Unit)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
-                guidage.recalculEnCours = false
-                if (!estAjustement && !detecteur.enAppel()) {
+                if (active === a && !estAjustement && !detecteur.enAppel()) {
                     lecteur?.direSecondaire(AnnoncesGps.horsParcoursHorsLigne())
+                }
+            } finally {
+                if (idRecalcul == compteurRecalcul) {
+                    guidage.recalculEnCours = false
+                    reveil?.complete(Unit)
                 }
             }
         }
@@ -464,7 +477,7 @@ class SortieService : Service() {
                 suivante = suivante,
                 nombreEtapes = a.programme.etapes.size,
                 enAppel = enAppel,
-                guidage = a.guidage?.etatCourant(),
+                guidage = a.guidage?.etatCourant(distanceParcourueMetres = a.stats.distanceParcourueMetres),
             ),
         )
         mettreAJourNotification(a, etat)
@@ -550,7 +563,7 @@ class SortieService : Service() {
                 is Programme.Etat.Terminee -> null
             }
         }
-        val distanceMetres = a.guidage?.distanceParcourueMetres?.takeIf { it > 0 }
+        val distanceMetres = a.stats.distanceParcourueMetres.takeIf { it > 0 }
         // Calibration automatique progressive des vitesses par allure
         if (a.guidage != null) {
             appli.reglages.calibrerVitesses(a.calibration.vitessesObservees())

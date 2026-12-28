@@ -64,6 +64,8 @@ import fr.fractio.core.miseAPlat
 import fr.fractio.gps.CapteurGps
 import fr.fractio.gps.CarteBoucle
 import fr.fractio.gps.RouteurBoucle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -94,6 +96,8 @@ fun EcranDepartBoucle(
     var chargement by remember { mutableStateOf<String?>(null) }
     var erreur by remember { mutableStateOf<String?>(null) }
     var tirage by remember { mutableIntStateOf(0) }
+    var jobCalcul by remember { mutableStateOf<Job?>(null) }
+    var requeteId by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(seanceId) {
         seance = depot.seance(seanceId)
@@ -114,7 +118,9 @@ fun EcranDepartBoucle(
 
     fun calculerBoucle(nouveauCap: Boolean) {
         val s = seance ?: return
-        scope.launch {
+        jobCalcul?.cancel()
+        val id = ++requeteId
+        jobCalcul = scope.launch {
             erreur = null
             if (!permissionGps && domicile == null) {
                 chargement = null
@@ -134,8 +140,10 @@ fun EcranDepartBoucle(
                         dom
                     }
                     else -> {
-                        chargement = null
-                        erreur = "Position GPS introuvable (essaie près d'une fenêtre ou enregistre ton domicile dans Réglages)."
+                        if (id == requeteId) {
+                            chargement = null
+                            erreur = "Position GPS introuvable (essaie près d'une fenêtre ou enregistre ton domicile dans Réglages)."
+                        }
                         return@launch
                     }
                 }.also { depart = it }
@@ -147,17 +155,22 @@ fun EcranDepartBoucle(
             }
             chargement = "Tracé de ta boucle (~${GeometrieGps.formaterDistance(distanceCible.toInt())})…"
             try {
-                parcours = RouteurBoucle.genererBoucle(
+                val resultat = RouteurBoucle.genererBoucle(
                     depart = origine,
                     distanceCibleMetres = distanceCible,
                     indexCap = indexCap,
                     cleOrs = reglages.cleOrs,
                 )
+                if (id == requeteId) parcours = resultat
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                parcours = null
-                erreur = e.message ?: "Impossible de tracer la boucle pour « ${s.nom} »."
+                if (id == requeteId) {
+                    parcours = null
+                    erreur = e.message ?: "Impossible de tracer la boucle pour « ${s.nom} »."
+                }
             } finally {
-                chargement = null
+                if (id == requeteId) chargement = null
             }
         }
     }

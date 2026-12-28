@@ -158,4 +158,34 @@ class GpsTest {
         assertEquals("Hors parcours, recalcul", (evHors[0] as GuidageGps.Evenement.Annonce).texte)
         assertIs<GuidageGps.Evenement.RecalculHorsParcours>(evHors[1])
     }
+
+    @Test
+    fun `guidage et accumulateur stats produisent la meme distance et etatCourant accepte la distance unifiee`() {
+        val p0 = paris
+        val p1 = GeometrieGps.deplacer(p0, 500.0, 0.0)
+        val parcours = ParcoursBoucle(
+            depart = p0,
+            points = listOf(p0, p1),
+            instructions = listOf(
+                InstructionGps(DirectionVirage.DEPART, "", p0, 0.0),
+                InstructionGps(DirectionVirage.ARRIVEE, "", p1, 500.0),
+            ),
+            distanceTotaleMetres = 500,
+        )
+        val prog = Programme(Seance(nom = "Test", corps = listOf(Etape(dureeSecondes = 300, allure = Allure.MARCHE))).miseAPlat())
+        val vitesses = ProfilVitesses()
+        val guidage = GuidageGps(parcours)
+        val stats = AccumulateurStatsSortie(prog, avecGuidageGps = true)
+
+        var pos = p0
+        for (sec in 0..100) {
+            if (sec > 0) pos = GeometrieGps.deplacer(pos, 2.2, 0.0) // entre 2,0 m et 2,5 m : anciennement perdu par GuidageGps
+            val tMs = 10_000L + sec * 1_000L
+            stats.enregistrerPoint(pos, 6f, null, tMs, sec.toDouble(), Allure.MARCHE)
+            guidage.mettreAJour(pos, 6f, tMs, sec, prog, vitesses)
+        }
+        assertEquals(stats.distanceParcourueMetres, guidage.distanceParcourueMetres)
+        assertTrue(stats.distanceParcourueMetres in 215..225, "dist=${stats.distanceParcourueMetres}")
+        assertEquals(1234, guidage.etatCourant(distanceParcourueMetres = 1234).distanceParcourueMetres)
+    }
 }

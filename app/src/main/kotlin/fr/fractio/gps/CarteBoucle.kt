@@ -108,6 +108,8 @@ fun CarteBoucle(
         return
     }
 
+    val controleur = remember(mapView) { ControleurCarte(mapView) }
+
     DisposableEffect(lifecycle, mapView) {
         val obs = LifecycleEventObserver { _, event ->
             when (event) {
@@ -127,70 +129,199 @@ fun CarteBoucle(
     AndroidView(
         factory = { mapView },
         modifier = modifier.fillMaxSize(),
-        update = { mv ->
-            mv.overlayManager.tilesOverlay.setColorFilter(if (sombre) filtreCarteSombre else null)
-            mv.overlays.clear()
-
-            if (parcours != null && parcours.points.size >= 2) {
-                val geoPts = parcours.points.map { GeoPoint(it.lat, it.lon) }
-
-                // Halo doux sous la trace pour la lisibilité sur la carte
-                val halo = Polyline(mv).apply {
-                    setPoints(geoPts)
-                    outlinePaint.color = couleurHalo
-                    outlinePaint.strokeWidth = 14f
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = Paint.Join.ROUND
-                }
-                val trace = Polyline(mv).apply {
-                    setPoints(geoPts)
-                    outlinePaint.color = couleurTrace
-                    outlinePaint.strokeWidth = 9f
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = Paint.Join.ROUND
-                }
-                mv.overlays.add(halo)
-                mv.overlays.add(trace)
-                mv.overlays.add(FlechesSensOverlay(parcours.points, couleurTrace, couleurDepart, couleurHalo))
-
-                // Repère Départ / Arrivée (chez moi)
-                val departPt = GeoPoint(parcours.depart.lat, parcours.depart.lon)
-                val marqueurDepart = Marker(mv).apply {
-                    setPosition(departPt)
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    icon = pastilleDrawable(couleurDepart, couleurHalo, 36)
-                    title = "Départ / Arrivée"
-                }
-                mv.overlays.add(marqueurDepart)
-
-                val cleCadrage = "${parcours.distanceTotaleMetres}-${parcours.points.size}-${parcours.points.firstOrNull()}"
-                if (!suivrePosition && mv.tag != cleCadrage) {
-                    mv.tag = cleCadrage
-                    val bbox = BoundingBox.fromGeoPointsSafe(geoPts)
-                    mv.post {
-                        try {
-                            mv.zoomToBoundingBox(bbox, false, 72)
-                        } catch (_: Exception) {
-                            mv.controller.setCenter(departPt)
-                        }
-                    }
-                }
+        update = {
+            val themeModifie = controleur.appliquerTheme(sombre)
+            val traceModifiee = controleur.mettreAJourTrace(
+                parcours = parcours,
+                couleurTrace = couleurTrace,
+                couleurHalo = couleurHalo,
+                couleurDepart = couleurDepart,
+                suivrePosition = suivrePosition,
+            )
+            val positionModifiee = controleur.mettreAJourPosition(
+                position = position,
+                aUnParcours = parcours != null,
+                suivrePosition = suivrePosition,
+                couleurPosition = couleurPosition,
+                couleurHalo = couleurHalo,
+            )
+            if (themeModifie || traceModifiee || positionModifiee) {
+                mapView.invalidate()
             }
-
-            if (position != null) {
-                val posGeo = GeoPoint(position.lat, position.lon)
-                mv.overlays.add(PointCoureurOverlay(posGeo, couleurPosition, couleurHalo))
-                if (suivrePosition) {
-                    mv.controller.animateTo(posGeo)
-                    if (mv.zoomLevelDouble < 15.5) mv.controller.setZoom(16.5)
-                } else if (parcours == null) {
-                    mv.controller.setCenter(posGeo)
-                }
-            }
-
-            mv.invalidate()
         },
     )
+}
+
+/**
+ * Pilote incrémental d'une [MapView] osmdroid : reconstruit le tracé uniquement quand le parcours
+ * ou le thème change, et déplace le point coureur sur place sans recréer les autres calques.
+ */
+internal class ControleurCarte(private val mapView: MapView) {
+
+    private data class StyleTrace(val trace: Int, val halo: Int, val depart: Int)
+    private data class StylePosition(val position: Int, val halo: Int)
+
+    private var dernierSombre: Boolean? = null
+    private var dernierParcours: ParcoursBoucle? = null
+    private var dernierStyleTrace: StyleTrace? = null
+    private var derniereCleCadrage: String? = null
+    private val overlaysTrace = mutableListOf<Overlay>()
+
+    private var dernierePosition: PointGps? = null
+    private var dernierSuivrePosition: Boolean? = null
+    private var dernierStylePosition: StylePosition? = null
+    private var overlayCoureur: PointCoureurOverlay? = null
+
+    internal var reconstructionsTrace: Int = 0
+        private set
+    internal var misesAJourPosition: Int = 0
+        private set
+
+    fun appliquerTheme(sombre: Boolean): Boolean {
+        if (dernierSombre == sombre) return false
+        dernierSombre = sombre
+        mapView.overlayManager.tilesOverlay.setColorFilter(if (sombre) filtreCarteSombre else null)
+        return true
+    }
+
+    fun mettreAJourTrace(
+        parcours: ParcoursBoucle?,
+        couleurTrace: Int,
+        couleurHalo: Int,
+        couleurDepart: Int,
+        suivrePosition: Boolean,
+    ): Boolean {
+        val style = StyleTrace(couleurTrace, couleurHalo, couleurDepart)
+        val memeParcours = parcours === dernierParcours || parcours == dernierParcours
+        if (memeParcours && style == dernierStyleTrace) {
+            if (!suivrePosition && parcours != null && parcours.points.size >= 2) {
+                val cle = cleCadrage(parcours)
+                if (derniereCleCadrage != cle) {
+                    cadrerSurParcours(parcours, cle)
+                }
+            }
+            return false
+        }
+
+        if (overlaysTrace.isNotEmpty()) {
+            mapView.overlays.removeAll(overlaysTrace)
+            overlaysTrace.clear()
+        }
+        dernierParcours = parcours
+        dernierStyleTrace = style
+        reconstructionsTrace++
+
+        if (parcours == null || parcours.points.size < 2) {
+            derniereCleCadrage = null
+            return true
+        }
+
+        val geoPts = parcours.points.map { GeoPoint(it.lat, it.lon) }
+        val halo = Polyline(mapView).apply {
+            setPoints(geoPts)
+            outlinePaint.color = couleurHalo
+            outlinePaint.strokeWidth = 14f
+            outlinePaint.strokeCap = Paint.Cap.ROUND
+            outlinePaint.strokeJoin = Paint.Join.ROUND
+        }
+        val trace = Polyline(mapView).apply {
+            setPoints(geoPts)
+            outlinePaint.color = couleurTrace
+            outlinePaint.strokeWidth = 9f
+            outlinePaint.strokeCap = Paint.Cap.ROUND
+            outlinePaint.strokeJoin = Paint.Join.ROUND
+        }
+        val departPt = GeoPoint(parcours.depart.lat, parcours.depart.lon)
+        val marqueurDepart = Marker(mapView).apply {
+            setPosition(departPt)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            icon = pastilleDrawable(couleurDepart, couleurHalo, 36)
+            title = "Départ / Arrivée"
+        }
+
+        overlaysTrace.add(halo)
+        overlaysTrace.add(trace)
+        overlaysTrace.add(FlechesSensOverlay(parcours.points, couleurTrace, couleurDepart, couleurHalo))
+        overlaysTrace.add(marqueurDepart)
+        // Insère sous l'éventuel point coureur pour que le coureur reste toujours au-dessus du tracé.
+        mapView.overlays.addAll(0, overlaysTrace)
+
+        if (!suivrePosition) {
+            val cle = cleCadrage(parcours)
+            if (derniereCleCadrage != cle) {
+                cadrerSurParcours(parcours, cle, geoPts, departPt)
+            }
+        }
+        return true
+    }
+
+    fun mettreAJourPosition(
+        position: PointGps?,
+        aUnParcours: Boolean,
+        suivrePosition: Boolean,
+        couleurPosition: Int,
+        couleurHalo: Int,
+    ): Boolean {
+        val style = StylePosition(couleurPosition, couleurHalo)
+        if (position == dernierePosition && suivrePosition == dernierSuivrePosition && style == dernierStylePosition) {
+            return false
+        }
+        val styleChange = style != dernierStylePosition
+        dernierePosition = position
+        dernierSuivrePosition = suivrePosition
+        dernierStylePosition = style
+        misesAJourPosition++
+
+        if (position == null) {
+            overlayCoureur?.let {
+                mapView.overlays.remove(it)
+                overlayCoureur = null
+            }
+            return true
+        }
+
+        val posGeo = GeoPoint(position.lat, position.lon)
+        val existant = overlayCoureur
+        if (existant != null && !styleChange) {
+            existant.definirPosition(posGeo)
+            if (!mapView.overlays.contains(existant)) {
+                mapView.overlays.add(existant)
+            }
+        } else {
+            existant?.let { mapView.overlays.remove(it) }
+            val nouveau = PointCoureurOverlay(posGeo, couleurPosition, couleurHalo)
+            overlayCoureur = nouveau
+            mapView.overlays.add(nouveau)
+        }
+
+        if (suivrePosition) {
+            mapView.controller.animateTo(posGeo)
+            if (mapView.zoomLevelDouble < 15.5) mapView.controller.setZoom(16.5)
+        } else if (!aUnParcours) {
+            mapView.controller.setCenter(posGeo)
+        }
+        return true
+    }
+
+    private fun cleCadrage(parcours: ParcoursBoucle): String =
+        "${parcours.distanceTotaleMetres}-${parcours.points.size}-${parcours.points.firstOrNull()}"
+
+    private fun cadrerSurParcours(
+        parcours: ParcoursBoucle,
+        cle: String,
+        geoPts: List<GeoPoint> = parcours.points.map { GeoPoint(it.lat, it.lon) },
+        departPt: GeoPoint = GeoPoint(parcours.depart.lat, parcours.depart.lon),
+    ) {
+        derniereCleCadrage = cle
+        val bbox = BoundingBox.fromGeoPointsSafe(geoPts)
+        mapView.post {
+            try {
+                mapView.zoomToBoundingBox(bbox, false, 72)
+            } catch (_: Exception) {
+                mapView.controller.setCenter(departPt)
+            }
+        }
+    }
 }
 
 private fun pastilleDrawable(couleur: Int, bord: Int, taillePx: Int): GradientDrawable =
@@ -203,10 +334,11 @@ private fun pastilleDrawable(couleur: Int, bord: Int, taillePx: Int): GradientDr
 
 /** Point bleu lumineux représentant le coureur en direct sur la carte. */
 private class PointCoureurOverlay(
-    private val point: GeoPoint,
+    private var point: GeoPoint,
     couleur: Int,
     bord: Int,
 ) : Overlay() {
+    private val pixel = Point()
     private val paintHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = couleur
         alpha = 64
@@ -221,12 +353,16 @@ private class PointCoureurOverlay(
         style = Paint.Style.FILL
     }
 
+    fun definirPosition(nouveau: GeoPoint) {
+        point = nouveau
+    }
+
     override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
         if (shadow) return
-        val pt = mapView.projection.toPixels(point, null)
-        canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 28f, paintHalo)
-        canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 15f, paintBord)
-        canvas.drawCircle(pt.x.toFloat(), pt.y.toFloat(), 11f, paintCoeur)
+        mapView.projection.toPixels(point, pixel)
+        canvas.drawCircle(pixel.x.toFloat(), pixel.y.toFloat(), 28f, paintHalo)
+        canvas.drawCircle(pixel.x.toFloat(), pixel.y.toFloat(), 15f, paintBord)
+        canvas.drawCircle(pixel.x.toFloat(), pixel.y.toFloat(), 11f, paintCoeur)
     }
 }
 

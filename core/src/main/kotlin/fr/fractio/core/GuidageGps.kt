@@ -1,6 +1,7 @@
 package fr.fractio.core
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** État courant du guidage GPS, consommé par l'écran de sortie et la carte. */
 data class EtatGuidage(
@@ -44,6 +45,7 @@ class GuidageGps(parcoursInitial: ParcoursBoucle) {
     private var indiceInstruction = premierIndiceUtile(parcoursInitial)
     private var instructionAnnoncee = false
 
+    private var positionCourante: PointGps? = null
     private var dernierPoint: PointGps? = null
     private var dernierInstantMs: Long = -1L
     private var dernierCap: Double = 0.0
@@ -57,15 +59,15 @@ class GuidageGps(parcoursInitial: ParcoursBoucle) {
     private var dernierAjustementMs: Long = Long.MIN_VALUE / 2
     var recalculEnCours: Boolean = false
 
-    val distanceParcourueMetres: Int get() = distanceParcourue.toInt()
+    val distanceParcourueMetres: Int get() = distanceParcourue.roundToInt()
 
-    fun etatCourant(): EtatGuidage {
+    fun etatCourant(distanceParcourueMetres: Int = this.distanceParcourueMetres): EtatGuidage {
         val prochaine = parcours.instructions.getOrNull(indiceInstruction)
         val distProchaine = prochaine?.let { (it.distanceDepuisDepartMetres - avancementParcours).toInt().coerceAtLeast(0) }
         val restante = (parcours.distanceTotaleMetres - avancementParcours).toInt().coerceAtLeast(0)
         return EtatGuidage(
             parcours = parcours,
-            position = dernierPoint,
+            position = positionCourante,
             prochaineInstruction = prochaine,
             distanceProchaineMetres = distProchaine,
             distanceParcourueMetres = distanceParcourueMetres,
@@ -102,21 +104,26 @@ class GuidageGps(parcoursInitial: ParcoursBoucle) {
     ): List<Evenement> {
         if (precisionMetres > PRECISION_MAX_M) return emptyList()
 
-        // Distance réelle parcourue & cap estimé
+        positionCourante = position
+
+        // Distance réelle parcourue & cap estimé (seuil aligné sur AccumulateurStatsSortie)
         val prec = dernierPoint
-        if (prec != null && dernierInstantMs >= 0L) {
+        if (prec == null || dernierInstantMs < 0L) {
+            dernierPoint = position
+            dernierInstantMs = instantMs
+        } else {
             val dtS = (instantMs - dernierInstantMs) / 1000.0
             val d = GeometrieGps.distanceMetres(prec, position)
-            if (dtS > 0.2 && d >= 2.5) {
+            if (dtS > 0.2 && d >= SEUIL_DEPLACEMENT_MIN_M) {
                 val vitesseMs = d / dtS
                 if (vitesseMs <= VITESSE_MAX_PLAUSIBLE_MS) {
                     distanceParcourue += d
                     dernierCap = GeometrieGps.capDegres(prec, position)
+                    dernierPoint = position
+                    dernierInstantMs = instantMs
                 }
             }
         }
-        dernierPoint = position
-        dernierInstantMs = instantMs
 
         val evenements = mutableListOf<Evenement>()
         val proj = GeometrieGps.projeterSurTrace(position, parcours.points, cumulees, indiceSegment)
@@ -200,6 +207,7 @@ class GuidageGps(parcoursInitial: ParcoursBoucle) {
 
     companion object {
         private const val PRECISION_MAX_M = 35f
+        private const val SEUIL_DEPLACEMENT_MIN_M = 2.0
         private const val VITESSE_MAX_PLAUSIBLE_MS = 12.0 // ~43 km/h max pour filtrer les sauts GPS
         const val SEUIL_HORS_PARCOURS_M = 35.0
         private const val SEUIL_RETOUR_PARCOURS_M = 22.0
