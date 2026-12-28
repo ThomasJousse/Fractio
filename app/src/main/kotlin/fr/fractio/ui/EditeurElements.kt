@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import fr.fractio.core.Bloc
@@ -175,16 +179,39 @@ private fun CarteBloc(
                         IconButton(
                             onClick = { vm.repetitions(type, bloc.id, bloc.repetitions - 1) },
                             enabled = bloc.repetitions > REPETITIONS_MIN,
-                            modifier = Modifier.size(40.dp),
-                        ) { Text("−", style = MaterialTheme.typography.titleLarge) }
-                        Box(Modifier.clickable { choixRepetitions = true }.padding(horizontal = 6.dp, vertical = 6.dp)) {
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "Retirer une répétition au bloc" },
+                        ) {
+                            Text(
+                                "−",
+                                style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(onClickLabel = "Modifier le nombre de répétitions") { choixRepetitions = true }
+                                .semantics { contentDescription = "${bloc.repetitions} répétitions" }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Text("${bloc.repetitions} ×", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
                         }
                         IconButton(
                             onClick = { vm.repetitions(type, bloc.id, bloc.repetitions + 1) },
                             enabled = bloc.repetitions < REPETITIONS_MAX,
-                            modifier = Modifier.size(40.dp),
-                        ) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "Ajouter une répétition au bloc" },
+                        ) {
+                            Text(
+                                "+",
+                                style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                        }
                     }
                 }
                 IconButton(onClick = onSupprimer) {

@@ -32,9 +32,9 @@
 - [x] Afficher un message clair en cas de refus de localisation dans `ReglagesGpsAudio.kt` et protéger les actions base de données dans `EcranSeances.kt`, `EditeurViewModel.kt` / `EcranEditeur.kt` et `EcranJournal.kt` avec retour d'erreur visible
 
 ## Lot 7 — Améliorer les états de chargement, l'anti-double-clic et l'accessibilité
-- [ ] Bloquer les doubles appuis sur « Rechercher une mise à jour », « Enregistrer ma position » et « Exporter / Importer » (`ReglagesSauvegardeMaj.kt`, `ReglagesGpsAudio.kt`) avec état de chargement visible, et remonter la progression de téléchargement sur le thread principal
-- [ ] Afficher un état de chargement discret pendant la lecture initiale en base sur `EcranSeances.kt`, `EcranEditeur.kt` et `EcranJournal.kt`
-- [ ] Passer les contrôles compacts (`−`/`+` vitesses dans `ReglagesGpsAudio.kt`, répétitions dans `EditeurElements.kt`, pastille à cocher dans `DetailPlanSemaine.kt`) à une zone tactile d'au moins 48 dp avec descriptions vocales explicites
+- [x] Bloquer les doubles appuis sur « Rechercher une mise à jour », « Enregistrer ma position » et « Exporter / Importer » (`ReglagesSauvegardeMaj.kt`, `ReglagesGpsAudio.kt`) avec état de chargement visible, et remonter la progression de téléchargement sur le thread principal
+- [x] Afficher un état de chargement discret pendant la lecture initiale en base sur `EcranSeances.kt`, `EcranEditeur.kt` et `EcranJournal.kt`
+- [x] Passer les contrôles compacts (`−`/`+` vitesses dans `ReglagesGpsAudio.kt`, répétitions dans `EditeurElements.kt`, pastille à cocher dans `DetailPlanSemaine.kt`) à une zone tactile d'au moins 48 dp avec descriptions vocales explicites
 
 ## Lot 8 — Ajouter l'analyse statique Kotlin et combler les derniers angles morts de tests
 - [ ] Configurer l'analyse statique Kotlin (`detekt`) dans Gradle et dans le workflow GitHub Actions (`.github/workflows/apk.yml`) pour surveiller `:core` et `:app`

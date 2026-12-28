@@ -113,7 +113,9 @@ fun EcranJournal(modifier: Modifier = Modifier) {
                 )
             }
             when {
-                liste == null -> Unit
+                liste == null -> item(key = "chargement") {
+                    IndicateurChargementDiscret("Chargement du journal…")
+                }
                 liste.isEmpty() -> item(key = "vide") {
                     Column(
                         Modifier.fillMaxWidth().padding(40.dp),

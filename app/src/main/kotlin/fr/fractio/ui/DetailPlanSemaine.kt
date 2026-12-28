@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import fr.fractio.core.Duree
@@ -125,26 +129,44 @@ internal fun CarteSeancePlan(
     ) {
         Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Pastille à cocher / décocher
-                Surface(
-                    onClick = onBasculerFaite,
-                    shape = CircleShape,
-                    color = if (faite) Washi.matchaFonce else Color.Transparent,
-                    border = if (faite) null else BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.size(30.dp),
+                // Pastille à cocher / décocher (visuel 30 dp, zone tactile 48 dp)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .toggleable(
+                            value = faite,
+                            role = Role.Checkbox,
+                            onValueChange = { onBasculerFaite() },
+                        )
+                        .semantics {
+                            contentDescription = if (faite) {
+                                "Marquer la séance ${seancePlan.numero} comme non faite"
+                            } else {
+                                "Marquer la séance ${seancePlan.numero} comme faite"
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (faite) {
-                            Icon(
-                                Icons.Default.Check,
-                                contentDescription = "Marquer comme non faite",
-                                tint = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(18.dp),
-                            )
+                    Surface(
+                        shape = CircleShape,
+                        color = if (faite) Washi.matchaFonce else Color.Transparent,
+                        border = if (faite) null else BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (faite) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(4.dp))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Séance ${seancePlan.numero} · ${seancePlan.titre}", style = MaterialTheme.typography.titleMedium)

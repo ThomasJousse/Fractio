@@ -124,7 +124,12 @@ fun EcranEditeur(
     ) { marges ->
         val s = seance
         if (s == null) {
-            if (chargee && erreur != null) {
+            if (!chargee) {
+                IndicateurChargementDiscret(
+                    texte = "Chargement de la séance…",
+                    modifier = Modifier.fillMaxSize().padding(marges),
+                )
+            } else if (erreur != null) {
                 Box(
                     Modifier
                         .fillMaxSize()

@@ -3,6 +3,7 @@ package fr.fractio.ui
 import android.Manifest
 import android.content.Intent
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -39,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -50,6 +56,7 @@ import fr.fractio.donnees.Reglages
 import fr.fractio.gps.CapteurGps
 import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -63,13 +70,18 @@ internal fun SectionGps() {
     val domicile by reglages.domicile.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var messageDomicile by remember { mutableStateOf<String?>(null) }
+    var rechercheDomicileEnCours by remember { mutableStateOf(false) }
+    var enAttenteAutorisationGps by remember { mutableStateOf(false) }
+    val domicileOccupe = rechercheDomicileEnCours || enAttenteAutorisationGps
     var cleOrs by remember { mutableStateOf(reglages.cleOrsSaisie) }
     var etatOrs by remember { mutableStateOf<String?>(null) }
 
-    val demanderGps = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (CapteurGps.autorisationAccordee(context)) {
-            scope.launch {
-                messageDomicile = "Recherche GPS…"
+    fun enregistrerPosition() {
+        if (rechercheDomicileEnCours) return
+        rechercheDomicileEnCours = true
+        messageDomicile = "Recherche GPS…"
+        scope.launch {
+            try {
                 val pt = CapteurGps.positionActuelle(context)
                 if (pt != null) {
                     reglages.enregistrerDomicile(pt)
@@ -77,7 +89,21 @@ internal fun SectionGps() {
                 } else {
                     messageDomicile = "Position introuvable pour l'instant."
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG_REGLAGES, "Échec de la récupération de la position domicile", e)
+                messageDomicile = "Impossible de récupérer ta position GPS."
+            } finally {
+                rechercheDomicileEnCours = false
             }
+        }
+    }
+
+    val demanderGps = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        enAttenteAutorisationGps = false
+        if (CapteurGps.autorisationAccordee(context)) {
+            enregistrerPosition()
         } else {
             messageDomicile = "Autorisation de localisation refusée. Active-la pour enregistrer ton domicile."
         }
@@ -91,6 +117,7 @@ internal fun SectionGps() {
         )
         for (a in Allure.entries) {
             val v = vitesses.vitesseKmh(a)
+            val libelleMin = a.libelle.lowercase(Locale.FRANCE)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).clip(CircleShape).background(a.couleurFoncee))
                 Spacer(Modifier.width(10.dp))
@@ -99,8 +126,16 @@ internal fun SectionGps() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = { reglages.changerVitesse(a, v - 0.5) },
-                            modifier = Modifier.size(36.dp),
-                        ) { Text("−", style = MaterialTheme.typography.titleMedium) }
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "Diminuer la vitesse de $libelleMin" },
+                        ) {
+                            Text(
+                                "−",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                        }
                         Text(
                             String.format(Locale.FRANCE, "%.1f km/h", v),
                             style = MaterialTheme.typography.labelLarge,
@@ -108,8 +143,16 @@ internal fun SectionGps() {
                         )
                         IconButton(
                             onClick = { reglages.changerVitesse(a, v + 0.5) },
-                            modifier = Modifier.size(36.dp),
-                        ) { Text("+", style = MaterialTheme.typography.titleMedium) }
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "Augmenter la vitesse de $libelleMin" },
+                        ) {
+                            Text(
+                                "+",
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                        }
                     }
                 }
             }
@@ -137,32 +180,49 @@ internal fun SectionGps() {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = {
-                if (CapteurGps.autorisationAccordee(context)) {
-                    scope.launch {
-                        messageDomicile = "Recherche GPS…"
-                        val pt = CapteurGps.positionActuelle(context)
-                        if (pt != null) {
-                            reglages.enregistrerDomicile(pt)
-                            messageDomicile = "Domicile enregistré."
-                        } else {
-                            messageDomicile = "Position introuvable pour l'instant."
+            OutlinedButton(
+                enabled = !domicileOccupe,
+                onClick = {
+                    if (domicileOccupe) return@OutlinedButton
+                    if (CapteurGps.autorisationAccordee(context)) {
+                        enregistrerPosition()
+                    } else {
+                        enAttenteAutorisationGps = true
+                        try {
+                            demanderGps.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        } catch (e: Exception) {
+                            enAttenteAutorisationGps = false
+                            Log.w(TAG_REGLAGES, "Échec de la demande de localisation", e)
+                            messageDomicile = "Impossible de demander l'autorisation de localisation."
                         }
                     }
-                } else {
-                    demanderGps.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                        ),
+                },
+            ) {
+                if (domicileOccupe) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = LocalContentColor.current,
                     )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Recherche GPS…")
+                } else {
+                    Text("Enregistrer ma position")
                 }
-            }) { Text("Enregistrer ma position") }
+            }
             if (domicile != null) {
-                TextButton(onClick = {
-                    reglages.enregistrerDomicile(null)
-                    messageDomicile = "Domicile effacé."
-                }) { Text("Effacer") }
+                TextButton(
+                    enabled = !domicileOccupe,
+                    onClick = {
+                        reglages.enregistrerDomicile(null)
+                        messageDomicile = "Domicile effacé."
+                    },
+                ) { Text("Effacer") }
             }
         }
         messageDomicile?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Washi.sumiDoux) }

@@ -127,7 +127,9 @@ fun EcranSeances(
                 )
             }
             when {
-                liste == null -> Unit
+                liste == null -> item(key = "chargement") {
+                    IndicateurChargementDiscret("Chargement des séances…")
+                }
                 liste.isEmpty() -> item(key = "vide") { Vide(onVoirProgrammes) }
                 else -> items(liste, key = { it.id }) { seance ->
                     CarteSeance(

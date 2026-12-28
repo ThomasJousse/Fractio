@@ -112,7 +112,7 @@ object MiseAJour {
                                     val pourcent = (p * 100).toInt()
                                     if (pourcent != dernierPourcent) {
                                         dernierPourcent = pourcent
-                                        progression(p)
+                                        withContext(Dispatchers.Main) { progression(p) }
                                     }
                                 }
                             }
