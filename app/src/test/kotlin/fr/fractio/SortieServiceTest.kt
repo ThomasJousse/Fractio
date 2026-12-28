@@ -32,6 +32,7 @@ import fr.fractio.sortie.ResultatFinalisationSortie
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
 import fr.fractio.sortie.creerSortieActive
+import fr.fractio.sortie.executerSyncSanteConnectFinSortie
 import fr.fractio.sortie.finaliserBilanSortie
 import fr.fractio.sortie.synchroniserSanteConnectAutomatique
 import kotlinx.coroutines.CoroutineScope
@@ -53,16 +54,16 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowTextToSpeech
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
-/** Joue une vraie séance dans le service, horloge simulée, jusqu'au journal. */
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
-class SortieServiceTest {
+/** Socle commun pour exécuter une vraie séance dans [SortieService] sous Robolectric. */
+abstract class BaseSortieServiceTest {
 
-    private val appli: FractioAppli = ApplicationProvider.getApplicationContext()
+    protected val appli: FractioAppli = ApplicationProvider.getApplicationContext()
 
     // 2 × (5 s Vite / 5 s Marche) = 20 s
-    private val seance = Seance(
+    protected val seance = Seance(
         nom = "Test salon",
         corps = listOf(
             Bloc(
@@ -72,100 +73,9 @@ class SortieServiceTest {
         ),
     )
 
-    /** Fait avancer l'horloge du téléphone, en laissant travailler la base de données. */
-    private fun avancer(secondes: Int) {
-        repeat(secondes * 4) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
-            // La voix « répond » qu'elle est prête dès qu'elle est créée.
-            ShadowTextToSpeech.getLastTextToSpeechInstance()?.let { tts ->
-                shadowOf(tts).onInitListener?.onInit(TextToSpeech.SUCCESS)
-            }
-        }
-    }
-
-    private fun demarrer(): ServiceController<SortieService> {
-        runBlocking { appli.depot.enregistrer(seance) }
-        SortieService.demarrer(appli, seance.id)
-        val intent = shadowOf(appli).nextStartedService
-        return Robolectric.buildService(SortieService::class.java, intent).create().startCommand(0, 1)
-    }
-
-    private fun journal(): List<Sortie> = runBlocking { appli.depot.journal.first() }
-
-    private fun attendreJournal(): List<Sortie> {
-        repeat(200) {
-            val j = journal()
-            if (j.isNotEmpty()) return j
-            avancer(1)
-        }
-        return journal()
-    }
-
-    private fun attendreEnCours() {
-        repeat(40) {
-            if (SortieEnDirect.vue.value is SortieEnDirect.Vue.EnCours) return
-            avancer(1)
-        }
-    }
-
-    private fun attendreVueFinie() {
-        repeat(80) {
-            if (SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie) return
-            avancer(1)
-        }
-    }
-
-    @Test
-    fun `sortie complete notee terminee`() {
-        demarrer()
-        attendreEnCours()
-        val vue = SortieEnDirect.vue.value
-        assertTrue("vue = $vue", vue is SortieEnDirect.Vue.EnCours)
-        avancer(40)
-
-        val sorties = attendreJournal()
-        attendreVueFinie()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
-        assertEquals(1, sorties.size)
-        assertTrue(sorties[0].terminee)
-        assertEquals(20, sorties[0].dureeSecondes)
-        assertEquals("Test salon", sorties[0].nomSeance)
-
-        val dits = ShadowTextToSpeech.getLastTextToSpeechInstance()?.let { shadowOf(it).spokenTextList }.orEmpty()
-        assertEquals("Départ dans 10 secondes", dits.firstOrNull())
-        assertTrue("dits = $dits", "Corps de séance" in dits)
-        assertTrue("dits = $dits", "Vite, 5 secondes, 1 sur 2" in dits)
-        assertTrue(appli.reglages.sortieEnCours == null)
-        SortieEnDirect.acquitter()
-    }
-
-    @Test
-    fun `arret en cours note l'etape atteinte`() {
-        val service = demarrer()
-        attendreEnCours()
-        assertTrue(SortieEnDirect.vue.value is SortieEnDirect.Vue.EnCours)
-        // Laisse passer le compte à rebours et la 1re étape (5 s) : on est dans « Marche 1 / 2 ».
-        val etat = SortieEnDirect.vue.value as SortieEnDirect.Vue.EnCours
-        val restantAvantDepart = (etat.etat as? fr.fractio.core.Programme.Etat.CompteARebours)?.restantMs ?: 0L
-        avancer(((restantAvantDepart / 1000).toInt() + 7))
-
-        SortieService.arreter(appli)
-        service.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
-        val sorties = attendreJournal()
-        attendreVueFinie()
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
-        assertEquals(1, sorties.size)
-        assertFalse(sorties[0].terminee)
-        assertEquals("Corps · étape 2 sur 4 · Marche 1 / 2", sorties[0].etapeAtteinte)
-        assertTrue(sorties[0].dureeSecondes in 6..8)
-        assertTrue(SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie)
-        SortieEnDirect.acquitter()
-    }
-
     private lateinit var syncOriginale: SyncSanteConnect
 
-    private class FaussePasserelleSanteConnect(
+    protected class FaussePasserelleSanteConnect(
         var statut: StatutSdkSanteConnect = StatutSdkSanteConnect.DISPONIBLE,
         var permissions: Set<String> = SyncSanteConnect.PERMISSIONS_ECRITURE,
         var erreurInsertion: Throwable? = null,
@@ -212,11 +122,134 @@ class SortieServiceTest {
         SortieEnDirect.acquitter()
     }
 
-    private fun attendreServiceArrete(controller: ServiceController<SortieService>) {
+    /** Fait avancer l'horloge du téléphone, en laissant travailler la base de données. */
+    protected fun avancer(secondes: Int) {
+        repeat(secondes * 4) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250))
+            // La voix « répond » qu'elle est prête dès qu'elle est créée.
+            ShadowTextToSpeech.getLastTextToSpeechInstance()?.let { tts ->
+                shadowOf(tts).onInitListener?.onInit(TextToSpeech.SUCCESS)
+            }
+        }
+    }
+
+    protected fun demarrer(): ServiceController<SortieService> {
+        runBlocking { appli.depot.enregistrer(seance) }
+        SortieService.demarrer(appli, seance.id)
+        val intent = shadowOf(appli).nextStartedService
+        return Robolectric.buildService(SortieService::class.java, intent).create().startCommand(0, 1)
+    }
+
+    protected fun journal(): List<Sortie> = runBlocking { appli.depot.journal.first() }
+
+    protected fun attendreJournal(): List<Sortie> {
+        repeat(200) {
+            val j = journal()
+            if (j.isNotEmpty()) return j
+            avancer(1)
+        }
+        return journal()
+    }
+
+    protected fun attendreEnCours() {
+        repeat(40) {
+            if (SortieEnDirect.vue.value is SortieEnDirect.Vue.EnCours) return
+            avancer(1)
+        }
+    }
+
+    protected fun attendreVueFinie() {
+        repeat(80) {
+            if (SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie) return
+            avancer(1)
+        }
+    }
+
+    protected fun attendreServiceArrete(controller: ServiceController<SortieService>) {
         repeat(80) {
             if (shadowOf(controller.get()).isStoppedBySelf) return
             avancer(1)
         }
+    }
+
+    protected fun attendreSyncFinSortieResolue(): SortieEnDirect.Vue.Finie {
+        repeat(200) {
+            val vue = SortieEnDirect.vue.value
+            if (vue is SortieEnDirect.Vue.Finie && vue.etatSanteConnect !is SortieEnDirect.EtatSyncFinSortie.EnCours) {
+                return vue
+            }
+            Thread.sleep(10)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        }
+        return SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
+    }
+
+    protected fun avancerJusquaPremiereSecondeApresDepart(): Programme.Etat.EnCours {
+        repeat(120) {
+            val vue = SortieEnDirect.vue.value as? SortieEnDirect.Vue.EnCours
+            val etat = vue?.etat
+            if (etat is Programme.Etat.EnCours) return etat
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+            ShadowTextToSpeech.getLastTextToSpeechInstance()?.let { tts ->
+                shadowOf(tts).onInitListener?.onInit(TextToSpeech.SUCCESS)
+            }
+        }
+        error("État EnCours non atteint, vue = ${SortieEnDirect.vue.value}")
+    }
+}
+
+/** Joue une vraie séance dans le service, horloge simulée, jusqu'au journal. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class SortieServiceTest : BaseSortieServiceTest() {
+
+    @Test
+    fun `sortie complete notee terminee`() {
+        demarrer()
+        attendreEnCours()
+        val vue = SortieEnDirect.vue.value
+        assertTrue("vue = $vue", vue is SortieEnDirect.Vue.EnCours)
+        avancer(40)
+
+        val sorties = attendreJournal()
+        attendreVueFinie()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        assertEquals(1, sorties.size)
+        assertTrue(sorties[0].terminee)
+        assertEquals(20, sorties[0].dureeSecondes)
+        assertEquals("Test salon", sorties[0].nomSeance)
+
+        val dits = ShadowTextToSpeech.getLastTextToSpeechInstance()?.let { shadowOf(it).spokenTextList }.orEmpty()
+        assertEquals("Départ dans 10 secondes", dits.firstOrNull())
+        assertTrue("dits = $dits", "Corps de séance" in dits)
+        assertTrue("dits = $dits", "Vite, 5 secondes, 1 sur 2" in dits)
+        assertTrue(appli.reglages.sortieEnCours == null)
+        SortieEnDirect.acquitter()
+    }
+
+    @Test
+    fun `arret en cours note l'etape atteinte`() {
+        val service = demarrer()
+        attendreEnCours()
+        assertTrue(SortieEnDirect.vue.value is SortieEnDirect.Vue.EnCours)
+        // Laisse passer le compte à rebours et la 1re étape (5 s) : on est dans « Marche 1 / 2 ».
+        val etat = SortieEnDirect.vue.value as SortieEnDirect.Vue.EnCours
+        val restantAvantDepart = (etat.etat as? fr.fractio.core.Programme.Etat.CompteARebours)?.restantMs ?: 0L
+        avancer(((restantAvantDepart / 1000).toInt() + 7))
+
+        SortieService.arreter(appli)
+        service.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        val sorties = attendreJournal()
+        attendreVueFinie()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        assertEquals(1, sorties.size)
+        assertFalse(sorties[0].terminee)
+        assertEquals("Corps · étape 2 sur 4 · Marche 1 / 2", sorties[0].etapeAtteinte)
+        assertTrue(sorties[0].dureeSecondes in 6..8)
+        assertTrue(SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie)
+        SortieEnDirect.acquitter()
     }
 
     @Test
@@ -534,6 +567,7 @@ class SortieServiceTest {
         )
         assertEquals(SortieEnDirect.EtatSyncFinSortie.EnCours, etatPendantEnvoi)
         val vue = SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
+        assertEquals(20, vue.dureePrevueSecondes)
         assertEquals(SortieEnDirect.EtatSyncFinSortie.Envoyee(avecDistance = false), vue.etatSanteConnect)
         assertTrue(shadowOf(controller.get()).isStoppedBySelf)
     }
@@ -640,5 +674,137 @@ class SortieServiceTest {
         assertEquals(0, passerelle.appelsInsertion)
         val vue = SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
         assertEquals(SortieEnDirect.EtatSyncFinSortie.NonApplicable, vue.etatSanteConnect)
+    }
+}
+
+/** Cas limites de fin de sortie anticipée et de synchro Santé Connect en cas de destruction du service. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class SortieServiceFinEtSyncTest : BaseSortieServiceTest() {
+
+    @Test
+    fun `fin anticipee validee suivie immediatement de onDestroy termine la sync Sante Connect`() {
+        val passerelle = FaussePasserelleSanteConnect()
+        appli.syncSanteConnect = SyncSanteConnect(passerelle)
+        appli.reglages.changerSyncSanteConnectActive(true)
+
+        val controller = demarrer()
+        attendreEnCours()
+        val etat = SortieEnDirect.vue.value as SortieEnDirect.Vue.EnCours
+        val restantAvantDepart = (etat.etat as? Programme.Etat.CompteARebours)?.restantMs ?: 0L
+        avancer(((restantAvantDepart / 1000).toInt() + 7))
+
+        SortieService.terminerEtValider(appli)
+        controller.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        controller.destroy()
+
+        val sorties = attendreJournal()
+        val vue = attendreSyncFinSortieResolue()
+        assertEquals(1, sorties.size)
+        assertTrue(sorties[0].terminee)
+        assertEquals(20, vue.dureePrevueSecondes)
+        assertEquals(1, passerelle.appelsInsertion)
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.Envoyee(avecDistance = false), vue.etatSanteConnect)
+    }
+
+    @Test
+    fun `fin normale avec sync active suivie de onDestroy pendant l envoi ne fige pas l ecran`() {
+        val envoiDemarre = CountDownLatch(1)
+        val autoriserFinEnvoi = CountDownLatch(1)
+        val passerelle = FaussePasserelleSanteConnect(
+            avantInsertion = {
+                envoiDemarre.countDown()
+                autoriserFinEnvoi.await(5, TimeUnit.SECONDS)
+            },
+        )
+        appli.syncSanteConnect = SyncSanteConnect(passerelle)
+        appli.reglages.changerSyncSanteConnectActive(true)
+
+        val controller = demarrer()
+        attendreEnCours()
+        avancer(40)
+        assertTrue("L'envoi Santé Connect aurait dû démarrer", envoiDemarre.await(5, TimeUnit.SECONDS))
+        assertEquals(
+            SortieEnDirect.EtatSyncFinSortie.EnCours,
+            (SortieEnDirect.vue.value as? SortieEnDirect.Vue.Finie)?.etatSanteConnect,
+        )
+
+        // Destruction du service en plein envoi : la synchro sur scopeAppli doit aller au bout.
+        controller.destroy()
+        autoriserFinEnvoi.countDown()
+
+        val sorties = attendreJournal()
+        val vue = attendreSyncFinSortieResolue()
+        assertEquals(1, sorties.size)
+        assertTrue(sorties[0].terminee)
+        assertEquals(20, sorties[0].dureeSecondes)
+        assertNull(vue.dureePrevueSecondes)
+        assertEquals(1, passerelle.appelsInsertion)
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.Envoyee(avecDistance = false), vue.etatSanteConnect)
+    }
+
+    @Test
+    fun `desactivation de sync Sante Connect entre sauvegarde et synchro evite un faux echec`() = runBlocking {
+        val passerelle = FaussePasserelleSanteConnect()
+        val sync = SyncSanteConnect(passerelle)
+        appli.reglages.changerSyncSanteConnectActive(true)
+        val reprise = RepriseSortie(
+            seance = seance,
+            departElapsedMs = SystemClock.elapsedRealtime() - 18_000L,
+            debutEpochMs = 1_765_000_700_000L,
+            parcours = null,
+        )
+        val active = creerSortieActive(reprise, Programme(seance.miseAPlat()), guidage = null)
+        val res = finaliserBilanSortie(
+            a = active,
+            terminee = true,
+            reglages = appli.reglages,
+            depot = appli.depot,
+            anticipee = true,
+            enregistrerSortie = {},
+        )
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.EnCours, res.vueFinie.etatSanteConnect)
+        SortieEnDirect.publier(res.vueFinie)
+
+        // L'utilisateur désactive la synchro juste après la sauvegarde et avant le lancement de l'envoi.
+        appli.reglages.changerSyncSanteConnectActive(false)
+        executerSyncSanteConnectFinSortie(
+            finalisation = res,
+            terminee = true,
+            reglages = appli.reglages,
+            syncSanteConnect = sync,
+            scope = this,
+        )
+
+        assertEquals(0, passerelle.appelsStatut)
+        assertEquals(0, passerelle.appelsInsertion)
+        val vue = SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.NonApplicable, vue.etatSanteConnect)
+    }
+
+    @Test
+    fun `terminerEtValider dans la premiere seconde apres le depart bascule en arret sans validation`() {
+        val passerelle = FaussePasserelleSanteConnect()
+        appli.syncSanteConnect = SyncSanteConnect(passerelle)
+        appli.reglages.changerSyncSanteConnectActive(true)
+
+        val controller = demarrer()
+        attendreEnCours()
+        val etatEnCours = avancerJusquaPremiereSecondeApresDepart()
+        assertTrue("ecouleSeanceMs=${etatEnCours.ecouleSeanceMs}", etatEnCours.ecouleSeanceMs < 1_000L)
+
+        SortieService.terminerEtValider(appli)
+        controller.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        val sorties = attendreJournal()
+        attendreServiceArrete(controller)
+
+        assertEquals(1, sorties.size)
+        assertFalse(sorties[0].terminee)
+        assertEquals(0, sorties[0].dureeSecondes)
+        assertEquals("Corps · étape 1 sur 4 · Vite 1 / 2", sorties[0].etapeAtteinte)
+        assertEquals(0, passerelle.appelsInsertion)
+        val vue = SortieEnDirect.vue.value as SortieEnDirect.Vue.Finie
+        assertEquals(SortieEnDirect.EtatSyncFinSortie.NonApplicable, vue.etatSanteConnect)
+        assertNull(vue.dureePrevueSecondes)
     }
 }

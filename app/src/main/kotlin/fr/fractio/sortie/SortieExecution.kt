@@ -162,6 +162,7 @@ internal fun construireBilanSortie(
         etapeAtteinte = etapeAtteinte,
         distanceMetres = distanceMetres,
         sortieId = sortie.id,
+        dureePrevueSecondes = a.programme.dureeSeanceSecondes.takeIf { estValidationAnticipee },
     )
     return BilanSortie(sortie = sortie, vueFinie = vueFinie, seanceOriginaleId = seanceOriginaleId)
 }
@@ -298,6 +299,46 @@ internal suspend fun synchroniserSanteConnectAutomatique(
     val resultat = reponse.await()
     if (resultat != null) journaliserResultatSyncSanteConnect(resultat)
     return resultat
+}
+
+/**
+ * Orchestre la synchro automatique Santé Connect sur [scope] et met toujours à jour l'écran de fin,
+ * même si [SortieService] est détruit entre-temps ou si le réglage vient d'être désactivé.
+ */
+internal suspend fun executerSyncSanteConnectFinSortie(
+    finalisation: ResultatFinalisationSortie,
+    terminee: Boolean,
+    reglages: Reglages,
+    syncSanteConnect: SyncSanteConnect,
+    scope: CoroutineScope,
+    delaiMaxMs: Long = DELAI_MAX_SYNC_SANTE_CONNECT_MS,
+) {
+    if (finalisation.vueFinie.etatSanteConnect !is SortieEnDirect.EtatSyncFinSortie.EnCours) return
+    var etatFinal: SortieEnDirect.EtatSyncFinSortie = SortieEnDirect.EtatSyncFinSortie.Echec(null)
+    try {
+        etatFinal = if (!reglages.syncSanteConnectActive.value) {
+            SortieEnDirect.EtatSyncFinSortie.NonApplicable
+        } else {
+            val resultatSync = synchroniserSanteConnectAutomatique(
+                finalisation = finalisation,
+                terminee = terminee,
+                reglages = reglages,
+                syncSanteConnect = syncSanteConnect,
+                scope = scope,
+                delaiMaxMs = delaiMaxMs,
+            )
+            when {
+                resultatSync is ResultatSyncSanteConnect.Envoye ->
+                    SortieEnDirect.EtatSyncFinSortie.Envoyee(resultatSync.avecDistance)
+                resultatSync == null && !reglages.syncSanteConnectActive.value ->
+                    SortieEnDirect.EtatSyncFinSortie.NonApplicable
+                else ->
+                    SortieEnDirect.EtatSyncFinSortie.Echec(resultatSync)
+            }
+        }
+    } finally {
+        SortieEnDirect.mettreAJourSanteConnect(finalisation.sortie.id, etatFinal)
+    }
 }
 
 private fun journaliserResultatSyncSanteConnect(resultat: ResultatSyncSanteConnect) {

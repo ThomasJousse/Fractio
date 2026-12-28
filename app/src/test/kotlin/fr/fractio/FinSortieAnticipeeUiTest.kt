@@ -2,6 +2,8 @@ package fr.fractio
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -243,5 +245,75 @@ class FinSortieAnticipeeUiTest {
         )
         compose.setContent { ThemeFractio { EcranSortie(vue = vueInterrompue, onFermer = {}) } }
         compose.onNodeWithText("Envoi vers Santé Connect non confirmé. Tu peux réessayer depuis le Journal.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `maintien dans la premiere seconde apres le depart desactive la validation avec explication`() {
+        var arrets = 0
+        var validations = 0
+        val vue = SortieEnDirect.Vue.EnCours(
+            nomSeance = "Sortie quartier",
+            etat = programme.etatA(10_000L + 400L),
+            suivante = null,
+            nombreEtapes = programme.etapes.size,
+            enAppel = false,
+        )
+
+        compose.setContent {
+            ThemeFractio {
+                EcranSortie(
+                    vue = vue,
+                    onFermer = {},
+                    onTerminerEtValider = { validations++ },
+                    onArreterSansValider = { arrets++ },
+                )
+            }
+        }
+
+        maintenirArret()
+        compose.onNodeWithText("Terminer la sortie ?").assertIsDisplayed()
+        compose.onNodeWithText("Temps couru : 0:00").assertIsDisplayed()
+        compose.onNodeWithText(
+            "La sortie vient tout juste de démarrer : la validation est possible dès 1 seconde courue.",
+        ).assertIsDisplayed()
+        compose.onNodeWithText("Terminer et valider la sortie").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithText("Arrêter sans valider").assertIsEnabled().performClick()
+        compose.waitForIdle()
+        assertEquals(0, validations)
+        assertEquals(1, arrets)
+    }
+
+    @Test
+    fun `ecran de fin rappelle la duree prevue lors d une validation anticipee`() {
+        val vueAnticipee = SortieEnDirect.Vue.Finie(
+            nomSeance = "Sortie quartier",
+            terminee = true,
+            dureeSecondes = 420,
+            etapeAtteinte = null,
+            distanceMetres = 1_500,
+            sortieId = "s-fin-6",
+            dureePrevueSecondes = 600,
+        )
+        compose.setContent { ThemeFractio { EcranSortie(vue = vueAnticipee, onFermer = {}) } }
+        compose.onNodeWithText("7:00").assertIsDisplayed()
+        compose.onNodeWithText("sur 10:00 prévues").assertIsDisplayed()
+    }
+
+    @Test
+    fun `ecran de fin n affiche pas de duree prevue pour une seance complete`() {
+        val vueComplete = SortieEnDirect.Vue.Finie(
+            nomSeance = "Sortie quartier",
+            terminee = true,
+            dureeSecondes = 600,
+            etapeAtteinte = null,
+            distanceMetres = 2_000,
+            sortieId = "s-fin-7",
+            dureePrevueSecondes = null,
+        )
+        compose.setContent { ThemeFractio { EcranSortie(vue = vueComplete, onFermer = {}) } }
+        compose.onNodeWithText("10:00").assertIsDisplayed()
+        assertTrue(
+            compose.onAllNodesWithText("prévues", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
     }
 }

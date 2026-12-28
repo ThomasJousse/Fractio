@@ -87,6 +87,15 @@ internal fun FinieSortie(vue: SortieEnDirect.Vue.Finie, onFermer: () -> Unit) {
             ) {
                 Column(Modifier.padding(horizontal = 28.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(Duree.chrono(vue.dureeSecondes), fontSize = 56.sp, fontWeight = FontWeight.Black, fontFamily = Nunito)
+                    val dureePrevue = vue.dureePrevueSecondes?.takeIf { vue.terminee && it > vue.dureeSecondes }
+                    dureePrevue?.let { prevue ->
+                        Text(
+                            "sur ${Duree.chrono(prevue)} prévues",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Washi.sumiDoux,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     vue.distanceMetres?.let { d ->
                         Text(
                             GeometrieGps.formaterDistance(d),

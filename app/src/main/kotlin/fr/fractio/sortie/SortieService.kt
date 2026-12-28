@@ -12,13 +12,11 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import fr.fractio.appli
 import fr.fractio.core.Annonces
-import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.GuidageGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.Programme
 import fr.fractio.core.Seance
 import fr.fractio.core.miseAPlat
-import fr.fractio.sante.ResultatSyncSanteConnect
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,13 +114,12 @@ class SortieService : Service() {
                 val a = active
                 when {
                     a != null -> {
-                        val ecouleMs = ecouleDepuisDepart(a)
-                        val etat = a.programme.etatA(ecouleMs)
-                        val dureeReelle = ((ecouleMs - COMPTE_A_REBOURS_SECONDES * 1000L) / 1000).toInt()
-                        if (etat is Programme.Etat.CompteARebours || dureeReelle <= 0) {
-                            terminer(terminee = false)
-                        } else {
+                        val etat = a.programme.etatA(ecouleDepuisDepart(a))
+                        // Une validation anticipée exige au moins 1 s réellement courue (cohérent avec l'UI et Santé Connect).
+                        if (SortieEnDirect.peutValiderSortie(etat)) {
                             terminer(terminee = true, anticipee = true)
+                        } else {
+                            terminer(terminee = false)
                         }
                     }
                     enDemarrage -> arretDemande = true
@@ -243,38 +240,29 @@ class SortieService : Service() {
         val idSession = sessionId
         val audioFin = lecteur
         if (!terminee || anticipee) audioFin?.couper()
-        val tacheFinalisation = appli.scopeAppli.async {
-            finaliserBilanSortie(a, terminee, appli.reglages, appli.depot, anticipee = anticipee).also { res ->
+        val appliRef = appli
+        val tacheFinalisation = appliRef.scopeAppli.async {
+            finaliserBilanSortie(a, terminee, appliRef.reglages, appliRef.depot, anticipee = anticipee).also { res ->
                 if ((instance === this@SortieService && idSession == sessionId) || instance == null) {
                     SortieEnDirect.publier(res.vueFinie)
                 }
             }
+        }
+        val tacheSyncSanteConnect = appliRef.scopeAppli.launch {
+            executerSyncSanteConnectFinSortie(
+                finalisation = tacheFinalisation.await(),
+                terminee = terminee,
+                reglages = appliRef.reglages,
+                syncSanteConnect = appliRef.syncSanteConnect,
+                scope = appliRef.scopeAppli,
+            )
         }
         jobFin = scope.launch {
             val finalisation = tacheFinalisation.await()
             if (anticipee && terminee && idSession == sessionId && !detecteur.enAppel() && finalisation.sortie.dureeSecondes > 0) {
                 audioFin?.dire(Annonces.fin(finalisation.sortie.dureeSecondes))
             }
-            if (idSession == sessionId && finalisation.vueFinie.etatSanteConnect is SortieEnDirect.EtatSyncFinSortie.EnCours) {
-                var etatFinal: SortieEnDirect.EtatSyncFinSortie = SortieEnDirect.EtatSyncFinSortie.Echec(null)
-                try {
-                    val resultatSync = synchroniserSanteConnectAutomatique(
-                        finalisation = finalisation,
-                        terminee = terminee,
-                        reglages = appli.reglages,
-                        syncSanteConnect = appli.syncSanteConnect,
-                        scope = appli.scopeAppli,
-                    )
-                    etatFinal = when (resultatSync) {
-                        is ResultatSyncSanteConnect.Envoye ->
-                            SortieEnDirect.EtatSyncFinSortie.Envoyee(resultatSync.avecDistance)
-                        else ->
-                            SortieEnDirect.EtatSyncFinSortie.Echec(resultatSync)
-                    }
-                } finally {
-                    SortieEnDirect.mettreAJourSanteConnect(finalisation.sortie.id, etatFinal)
-                }
-            }
+            tacheSyncSanteConnect.join()
             if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             if (idSession == sessionId) arreterService()
         }

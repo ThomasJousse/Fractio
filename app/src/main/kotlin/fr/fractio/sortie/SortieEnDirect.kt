@@ -44,6 +44,7 @@ object SortieEnDirect {
             val distanceMetres: Int? = null,
             val sortieId: String? = null,
             val etatSanteConnect: EtatSyncFinSortie = EtatSyncFinSortie.NonApplicable,
+            val dureePrevueSecondes: Int? = null,
         ) : Vue
     }
 
@@ -65,6 +66,13 @@ object SortieEnDirect {
     /** L'écran de fin a été vu : on revient à la liste. */
     fun acquitter() {
         if (_vue.value is Vue.Finie) _vue.value = Vue.Aucune
+    }
+
+    /** Une sortie validée exige au moins 1 seconde réellement courue (cohérent avec le Journal et Santé Connect). */
+    internal fun peutValiderSortie(etat: Programme.Etat): Boolean = when (etat) {
+        is Programme.Etat.CompteARebours -> false
+        is Programme.Etat.EnCours -> etat.ecouleSeanceMs >= 1_000L
+        is Programme.Etat.Terminee -> etat.dureeSecondes > 0
     }
 
     val active: Boolean get() = _vue.value.let { it is Vue.EnCours || it is Vue.Preparation }

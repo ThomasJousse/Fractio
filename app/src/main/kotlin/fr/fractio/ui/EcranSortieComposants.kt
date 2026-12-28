@@ -165,6 +165,7 @@ internal fun DialogueChoixFinSortie(
     onArreterSansValider: () -> Unit,
     onContinuer: () -> Unit,
 ) {
+    val validationPossible = SortieEnDirect.peutValiderSortie(vue.etat)
     val resume = when (val etat = vue.etat) {
         is Programme.Etat.EnCours -> {
             val temps = Duree.chrono((etat.ecouleSeanceMs / 1000L).toInt().coerceAtLeast(0))
@@ -195,7 +196,11 @@ internal fun DialogueChoixFinSortie(
                     color = AlertDialogDefaults.titleContentColor,
                 )
                 Text(
-                    "Tu peux valider la sortie avec la durée réelle écoulée, ou l'arrêter sans la valider.",
+                    if (validationPossible) {
+                        "Tu peux valider la sortie avec la durée réelle écoulée, ou l'arrêter sans la valider."
+                    } else {
+                        "La sortie vient tout juste de démarrer : la validation est possible dès 1 seconde courue."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -210,6 +215,7 @@ internal fun DialogueChoixFinSortie(
                 Spacer(Modifier.height(4.dp))
                 Button(
                     onClick = onTerminerEtValider,
+                    enabled = validationPossible,
                     colors = ButtonDefaults.buttonColors(containerColor = Washi.sumi, contentColor = Washi.papier),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                 ) {
