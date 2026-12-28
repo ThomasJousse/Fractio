@@ -31,7 +31,6 @@ GitHub Actions (`.github/workflows/apk.yml`) lance les tests et fabrique l'APK �
 | `FRACTIO_KEYSTORE_PASSWORD` | Mot de passe du keystore |
 | `FRACTIO_KEY_ALIAS` | Alias de la clé |
 | `FRACTIO_KEY_PASSWORD` | Mot de passe de la clé |
-| `FRACTIO_JETON_MAJ` | Facultatif : jeton GitHub en lecture seule intégré à l'APK, pour ne pas avoir à le saisir dans Réglages |
 
 Créer un keystore :
 
@@ -42,4 +41,4 @@ base64 -w0 fractio.jks   # → FRACTIO_KEYSTORE_B64
 
 ### Mise à jour depuis le téléphone
 
-Le dépôt est privé : l'appli a besoin d'un jeton GitHub « fine-grained » limité au dépôt `fractio`, avec le seul droit *Contents : Read-only*. Il se saisit une fois dans Réglages › Mise à jour (ou s'intègre au build via `FRACTIO_JETON_MAJ`). La première installation se fait en téléchargeant l'APK depuis la page Releases du dépôt.
+Le dépôt est public : la vérification et le téléchargement des mises à jour dans Réglages › Mise à jour fonctionnent directement sans jeton GitHub. La première installation se fait en téléchargeant l'APK depuis la page Releases du dépôt.

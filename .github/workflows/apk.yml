@@ -60,7 +60,6 @@ jobs:
           FRACTIO_KEYSTORE_PASSWORD: ${{ secrets.FRACTIO_KEYSTORE_PASSWORD }}
           FRACTIO_KEY_ALIAS: ${{ secrets.FRACTIO_KEY_ALIAS }}
           FRACTIO_KEY_PASSWORD: ${{ secrets.FRACTIO_KEY_PASSWORD }}
-          FRACTIO_JETON_MAJ: ${{ secrets.FRACTIO_JETON_MAJ }}
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintRelease :app:assembleRelease -PversionCode=${{ github.run_number }}
 
       - name: Captures d'écran (journal)

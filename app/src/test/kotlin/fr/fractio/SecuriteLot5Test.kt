@@ -62,56 +62,45 @@ class SecuriteLot5Test {
     }
 
     @Test
-    fun `reglages chiffre et dechiffre le jeton github et la cle ORS puis efface proprement`() {
+    fun `reglages chiffre et dechiffre la cle ORS puis efface proprement`() {
         val prefs = context.getSharedPreferences("reglages", Context.MODE_PRIVATE)
         val reglages = Reglages(context, chiffreur)
 
-        reglages.jetonGithub = "  github_pat_test_999  "
-        reglages.cleOrs = "ors_cle_test_123"
+        reglages.cleOrs = "  ors_cle_test_123  "
 
-        val brutJeton = prefs.getString("jeton_github", null)
         val brutOrs = prefs.getString("gps_cle_ors", null)
-        assertTrue(brutJeton != null && chiffreur.estChiffre(brutJeton))
         assertTrue(brutOrs != null && chiffreur.estChiffre(brutOrs))
-        assertFalse(brutJeton!!.contains("github_pat_test_999"))
         assertFalse(brutOrs!!.contains("ors_cle_test_123"))
 
-        assertEquals("github_pat_test_999", reglages.jetonSaisi)
-        assertEquals("github_pat_test_999", reglages.jetonGithub)
         assertEquals("ors_cle_test_123", reglages.cleOrsSaisie)
         assertEquals("ors_cle_test_123", reglages.cleOrs)
 
         // Effacement
-        reglages.jetonGithub = "   "
-        reglages.cleOrs = ""
-        assertNull(prefs.getString("jeton_github", null))
+        reglages.cleOrs = "   "
         assertNull(prefs.getString("gps_cle_ors", null))
-        assertEquals("", reglages.jetonSaisi)
         assertEquals("", reglages.cleOrsSaisie)
     }
 
     @Test
-    fun `reglages migre automatiquement les anciennes cles en clair au demarrage`() {
+    fun `reglages migre automatiquement l ancienne cle ORS en clair et nettoie l ancien jeton github`() {
         val prefs = context.getSharedPreferences("reglages", Context.MODE_PRIVATE)
         prefs.edit(commit = true) {
-            putString("jeton_github", "ancien_jeton_en_clair")
+            putString("jeton_github", "ancien_jeton_obsolete")
             putString("gps_cle_ors", "ancienne_cle_ors_en_clair")
         }
 
         val reglages = Reglages(context, chiffreur)
 
-        val brutJeton = prefs.getString("jeton_github", null)
+        assertNull("L'ancien jeton GitHub inutile doit être nettoyé", prefs.getString("jeton_github", null))
         val brutOrs = prefs.getString("gps_cle_ors", null)
-        assertTrue("Le jeton doit être chiffré après migration", brutJeton != null && chiffreur.estChiffre(brutJeton))
         assertTrue("La clé ORS doit être chiffrée après migration", brutOrs != null && chiffreur.estChiffre(brutOrs))
-        assertEquals("ancien_jeton_en_clair", reglages.jetonSaisi)
         assertEquals("ancienne_cle_ors_en_clair", reglages.cleOrsSaisie)
     }
 
     @Test
     fun `reglages gere proprement un chiffreur en erreur sans stocker en clair ni perdre une ancienne cle`() {
         val prefs = context.getSharedPreferences("reglages", Context.MODE_PRIVATE)
-        prefs.edit(commit = true) { putString("jeton_github", "ancien_jeton") }
+        prefs.edit(commit = true) { putString("gps_cle_ors", "ancienne_cle_ors") }
 
         val chiffreurEnPanne = object : ChiffreurSecrets {
             override fun estChiffre(valeur: String) = valeur.startsWith(ChiffreurAesGcm.PREFIXE_V1)
@@ -121,9 +110,10 @@ class SecuriteLot5Test {
 
         val reglages = Reglages(context, chiffreurEnPanne)
         // La migration a échoué sans supprimer la valeur existante
-        assertEquals("ancien_jeton", reglages.jetonSaisi)
+        assertEquals("ancienne_cle_ors", reglages.cleOrsSaisie)
 
         // Une nouvelle écriture refuse de stocker en clair
+        prefs.edit(commit = true) { remove("gps_cle_ors") }
         try {
             reglages.cleOrs = "nouvelle_cle_sensible"
             fail("L'écriture doit échouer si le chiffrement est indisponible")
@@ -147,6 +137,7 @@ class SecuriteLot5Test {
                 {
                   "name": "fractio-1.0.21.apk",
                   "url": "https://api.github.com/a/21",
+                  "browser_download_url": "https://github.com/thomasjousse/fractio/releases/download/v21/fractio-1.0.21.apk",
                   "size": 4096,
                   "digest": "sha256:${empreinte.uppercase()}"
                 }
@@ -156,6 +147,7 @@ class SecuriteLot5Test {
         val v = MiseAJour.parserRelease(jsonAvecDigest)
         assertEquals(empreinte, v.sha256)
         assertEquals(4096L, v.taille)
+        assertEquals("https://github.com/thomasjousse/fractio/releases/download/v21/fractio-1.0.21.apk", v.urlApk)
 
         val jsonDigestNull = """
             {

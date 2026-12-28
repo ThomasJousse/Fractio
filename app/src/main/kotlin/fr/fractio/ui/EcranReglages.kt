@@ -541,9 +541,7 @@ private fun SectionSauvegarde() {
 @Composable
 private fun SectionMiseAJour() {
     val context = LocalContext.current
-    val reglages = context.appli.reglages
     val scope = rememberCoroutineScope()
-    var jeton by remember { mutableStateOf(reglages.jetonSaisi) }
     var etat by remember { mutableStateOf<String?>(null) }
     var disponible by remember { mutableStateOf<MiseAJour.Version?>(null) }
     var progression by remember { mutableStateOf<Float?>(null) }
@@ -554,18 +552,12 @@ private fun SectionMiseAJour() {
             Button(
                 enabled = progression == null,
                 onClick = {
-                    try {
-                        reglages.jetonGithub = jeton
-                    } catch (_: IllegalStateException) {
-                        etat = "Impossible d'enregistrer le jeton de façon sécurisée."
-                        return@Button
-                    }
                     val v = disponible
                     scope.launch {
                         try {
                             if (v == null) {
                                 etat = "Recherche…"
-                                val derniere = MiseAJour.derniere(reglages.jetonGithub)
+                                val derniere = MiseAJour.derniere()
                                 if (MiseAJour.estPlusRecente(derniere)) {
                                     disponible = derniere
                                     etat = "Nouvelle version : ${derniere.nom}"
@@ -583,7 +575,7 @@ private fun SectionMiseAJour() {
                                 }
                                 progression = 0f
                                 etat = "Téléchargement…"
-                                val apk = MiseAJour.telecharger(context, v, reglages.jetonGithub) { p -> progression = p }
+                                val apk = MiseAJour.telecharger(context, v) { p -> progression = p }
                                 etat = "Installation…"
                                 MiseAJour.installer(context, apk, v)
                             }
@@ -600,34 +592,6 @@ private fun SectionMiseAJour() {
         }
         progression?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
         etat?.let { Text(it) }
-        Spacer(Modifier.height(4.dp))
-        OutlinedTextField(
-            value = jeton,
-            onValueChange = { jeton = it.trim() },
-            label = { Text("Jeton GitHub (lecture seule)") },
-            placeholder = { Text(if (BuildConfig.JETON_GITHUB.isNotBlank()) "Jeton intégré utilisé" else "github_pat_…") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Le dépôt étant privé, il faut un jeton « fine-grained » limité au dépôt fractio, droit Contents en lecture.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            TextButton(onClick = {
-                etat = try {
-                    reglages.jetonGithub = jeton
-                    if (jeton.isBlank()) "Jeton effacé." else "Jeton enregistré."
-                } catch (_: IllegalStateException) {
-                    "Impossible d'enregistrer le jeton de façon sécurisée."
-                }
-            }) { Text("Enregistrer") }
-        }
     }
 }
 

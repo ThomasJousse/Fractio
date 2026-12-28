@@ -24,8 +24,8 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * Mise à jour en une touche : lit la dernière Release du dépôt GitHub privé,
- * télécharge l'APK et lance l'installation Android.
+ * Mise à jour en une touche : lit la dernière Release du dépôt GitHub public,
+ * télécharge l'APK, vérifie son intégrité et lance l'installation Android.
  */
 object MiseAJour {
 
@@ -46,18 +46,15 @@ object MiseAJour {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** Dernière version publiée. */
-    suspend fun derniere(jeton: String): Version = withContext(Dispatchers.IO) {
-        val conn = ouvrir("https://api.github.com/repos/${BuildConfig.DEPOT_GITHUB}/releases/latest", jeton)
+    suspend fun derniere(): Version = withContext(Dispatchers.IO) {
+        val conn = ouvrir("https://api.github.com/repos/${BuildConfig.DEPOT_GITHUB}/releases/latest")
         try {
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             val code = conn.responseCode
             when (code) {
                 200 -> Unit
-                401 -> throw Erreur("Jeton GitHub refusé : vérifie-le dans Réglages.")
-                404 -> throw Erreur(
-                    if (jeton.isBlank()) "Dépôt privé : saisis un jeton GitHub en lecture seule dans Réglages."
-                    else "Aucune version publiée trouvée (ou jeton sans accès au dépôt).",
-                )
+                403, 429 -> throw Erreur("Limite de requêtes GitHub atteinte : réessaie plus tard.")
+                404 -> throw Erreur("Aucune version publiée trouvée.")
                 else -> throw Erreur("GitHub a répondu $code.")
             }
             val corps = conn.inputStream.bufferedReader().use { it.readText() }
@@ -75,7 +72,8 @@ object MiseAJour {
             ?.map { it.jsonObject }
             ?.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true }
             ?: throw Erreur("La version $tag ne contient pas d'APK.")
-        val urlApk = apk["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val urlApk = apk["browser_download_url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: apk["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: throw Erreur("Lien de téléchargement absent dans la version $tag.")
         val taille = apk["size"]?.jsonPrimitive?.longOrNull ?: 0L
         val sha256 = extraireSha256(apk["digest"]?.jsonPrimitive?.contentOrNull, tag)
@@ -150,14 +148,13 @@ object MiseAJour {
     fun estPlusRecente(v: Version, codeCourant: Int = BuildConfig.VERSION_CODE) = v.code > codeCourant
 
     /** Télécharge l'APK dans le cache de l'appli, avec notification par palier de 1 %. */
-    suspend fun telecharger(context: Context, v: Version, jeton: String, progression: (Float) -> Unit): File =
+    suspend fun telecharger(context: Context, v: Version, progression: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
-            var conn = ouvrir(v.urlApk, jeton)
+            var conn = ouvrir(v.urlApk)
             try {
                 conn.setRequestProperty("Accept", "application/octet-stream")
                 conn.instanceFollowRedirects = false
                 var redirections = 0
-                // GitHub renvoie vers un lien signé d'un autre domaine : on le suit sans le jeton.
                 while (conn.responseCode in 300..399 && redirections < 5) {
                     val cible = conn.getHeaderField("Location") ?: throw Erreur("Téléchargement : redirection sans adresse.")
                     conn.disconnect()
@@ -254,13 +251,12 @@ object MiseAJour {
         }
     }
 
-    private fun ouvrir(url: String, jeton: String): HttpURLConnection =
+    private fun ouvrir(url: String): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             setRequestProperty("User-Agent", "Fractio-Android")
-            if (jeton.isNotBlank()) setRequestProperty("Authorization", "Bearer $jeton")
         }
 }
 

@@ -24,9 +24,6 @@ android {
         versionName = "1.0.$codeVersion"
         resourceConfigurations += listOf("fr")
         buildConfigField("String", "DEPOT_GITHUB", "\"thomasjousse/fractio\"")
-        // Jeton GitHub en lecture seule, facultatif, intégré au build pour les mises à jour.
-        // Sinon il se saisit dans Réglages.
-        buildConfigField("String", "JETON_GITHUB", "\"${System.getenv("FRACTIO_JETON_MAJ") ?: ""}\"")
         // Clé gratuite OpenRouteService facultative (sinon routage piéton OSM sans clé).
         buildConfigField("String", "CLE_ORS", "\"${System.getenv("FRACTIO_CLE_ORS") ?: ""}\"")
     }

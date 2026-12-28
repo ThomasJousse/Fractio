@@ -29,7 +29,8 @@ class Reglages internal constructor(
     private val prefs = context.getSharedPreferences("reglages", Context.MODE_PRIVATE)
 
     init {
-        migrerSecretSiNecessaire(CLE_JETON)
+        // Ancien jeton GitHub inutile depuis le passage en dépôt public : nettoyage automatique.
+        if (prefs.contains(CLE_JETON)) prefs.edit { remove(CLE_JETON) }
         migrerSecretSiNecessaire(CLE_ORS)
     }
 
@@ -54,13 +55,6 @@ class Reglages internal constructor(
         _volume.value = borne
         prefs.edit { putFloat(CLE_VOLUME, borne) }
     }
-
-    /** Jeton GitHub (lecture seule) pour lire les Releases du dépôt privé. */
-    var jetonGithub: String
-        get() = lireSecret(CLE_JETON).takeIf { it.isNotBlank() } ?: BuildConfig.JETON_GITHUB
-        set(v) = ecrireSecret(CLE_JETON, v)
-
-    val jetonSaisi: String get() = lireSecret(CLE_JETON)
 
     var batterieProposee: Boolean
         get() = prefs.getBoolean(CLE_BATTERIE, false)
