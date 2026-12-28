@@ -20,11 +20,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Service de premier plan qui joue la sortie. Tout ce qui doit tenir écran éteint vit ici :
@@ -36,6 +35,7 @@ class SortieService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var boucle: Job? = null
     private var jobFin: Job? = null
+    @Volatile
     private var sessionId = 0L
     private var active: SortieActive? = null
     private var enDemarrage = false
@@ -87,7 +87,7 @@ class SortieService : Service() {
             ACTION_DEMARRER -> {
                 if (active != null || enDemarrage) return START_STICKY
                 val id = intent.getStringExtra(EXTRA_SEANCE)
-                val parcours = parcoursEnAttente.also { parcoursEnAttente = null }
+                val parcours = appli.reglages.parcoursADemarrer.also { appli.reglages.parcoursADemarrer = null }
                 notifications.reinitialiser()
                 if (!passerAuPremierPlanSortie(notifications.creer("Préparation…", null, null), avecGps = parcours != null)) {
                     return START_NOT_STICKY
@@ -223,21 +223,25 @@ class SortieService : Service() {
         val idSession = sessionId
         val audioFin = lecteur
         if (!terminee) audioFin?.couper()
-        jobFin = scope.launch {
-            withContext(NonCancellable) {
-                val finalisation = finaliserBilanSortie(a, terminee, appli.reglages, appli.depot)
-                SortieEnDirect.publier(finalisation.vueFinie)
-                if (idSession == sessionId) {
-                    synchroniserSanteConnectAutomatique(
-                        finalisation = finalisation,
-                        terminee = terminee,
-                        reglages = appli.reglages,
-                        syncSanteConnect = appli.syncSanteConnect,
-                        scope = appli.scopeAppli,
-                    )
+        val tacheFinalisation = appli.scopeAppli.async {
+            finaliserBilanSortie(a, terminee, appli.reglages, appli.depot).also { res ->
+                if ((instance === this@SortieService && idSession == sessionId) || instance == null) {
+                    SortieEnDirect.publier(res.vueFinie)
                 }
-                if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             }
+        }
+        jobFin = scope.launch {
+            val finalisation = tacheFinalisation.await()
+            if (idSession == sessionId) {
+                synchroniserSanteConnectAutomatique(
+                    finalisation = finalisation,
+                    terminee = terminee,
+                    reglages = appli.reglages,
+                    syncSanteConnect = appli.syncSanteConnect,
+                    scope = appli.scopeAppli,
+                )
+            }
+            if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             if (idSession == sessionId) arreterService()
         }
     }
@@ -273,15 +277,12 @@ class SortieService : Service() {
         @Volatile
         private var instance: SortieService? = null
 
-        @Volatile
-        private var parcoursEnAttente: ParcoursBoucle? = null
-
         private const val ACTION_DEMARRER = "fr.fractio.DEMARRER"
         private const val ACTION_ARRETER = "fr.fractio.ARRETER"
         private const val EXTRA_SEANCE = "seance"
 
         fun demarrer(context: Context, seanceId: String, parcours: ParcoursBoucle? = null) {
-            parcoursEnAttente = parcours
+            context.appli.reglages.parcoursADemarrer = parcours
             val intent = Intent(context, SortieService::class.java)
                 .setAction(ACTION_DEMARRER)
                 .putExtra(EXTRA_SEANCE, seanceId)

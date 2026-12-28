@@ -1,22 +1,34 @@
 package fr.fractio
 
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import androidx.health.connect.client.records.Record
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.Allure
 import fr.fractio.core.Bloc
+import fr.fractio.core.DirectionVirage
 import fr.fractio.core.Etape
+import fr.fractio.core.InstructionGps
+import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.PointGps
+import fr.fractio.core.Programme
+import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
 import fr.fractio.core.Sortie
+import fr.fractio.core.miseAPlat
+import fr.fractio.donnees.Reglages
 import fr.fractio.sante.ConvertisseurSanteConnect
 import fr.fractio.sante.PasserelleSanteConnect
 import fr.fractio.sante.StatutSdkSanteConnect
 import fr.fractio.sante.SyncSanteConnect
+import fr.fractio.sortie.RepriseSortie
 import fr.fractio.sortie.ResultatFinalisationSortie
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
+import fr.fractio.sortie.creerSortieActive
+import fr.fractio.sortie.finaliserBilanSortie
 import fr.fractio.sortie.synchroniserSanteConnectAutomatique
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -93,6 +105,13 @@ class SortieServiceTest {
         }
     }
 
+    private fun attendreVueFinie() {
+        repeat(80) {
+            if (SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie) return
+            avancer(1)
+        }
+    }
+
     @Test
     fun `sortie complete notee terminee`() {
         demarrer()
@@ -102,6 +121,7 @@ class SortieServiceTest {
         avancer(40)
 
         val sorties = attendreJournal()
+        attendreVueFinie()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         assertEquals(1, sorties.size)
         assertTrue(sorties[0].terminee)
@@ -129,6 +149,7 @@ class SortieServiceTest {
         SortieService.arreter(appli)
         service.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
         val sorties = attendreJournal()
+        attendreVueFinie()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
         assertEquals(1, sorties.size)
         assertFalse(sorties[0].terminee)
@@ -182,6 +203,8 @@ class SortieServiceTest {
     fun nettoyer() {
         appli.syncSanteConnect = syncOriginale
         appli.reglages.changerSyncSanteConnectActive(false)
+        appli.reglages.sortieEnCours = null
+        appli.reglages.parcoursADemarrer = null
         SortieEnDirect.acquitter()
     }
 
@@ -347,5 +370,120 @@ class SortieServiceTest {
         } finally {
             scopeTest.cancel()
         }
+    }
+
+    @Test
+    fun `finaliserBilanSortie conserve sortieEnCours et ne calibre pas si ecriture echoue`() = runBlocking {
+        val reprise = RepriseSortie(
+            seance = seance,
+            departElapsedMs = SystemClock.elapsedRealtime() - 15_000L,
+            debutEpochMs = 1_765_000_000_000L,
+            parcours = ParcoursBoucle(
+                depart = PointGps(48.8566, 2.3522),
+                points = listOf(PointGps(48.8566, 2.3522), PointGps(48.8600, 2.3560)),
+                distanceTotaleMetres = 1200,
+                instructions = emptyList(),
+            ),
+        )
+        val jsonReprise = Sauvegarde.jsonCompact.encodeToString(RepriseSortie.serializer(), reprise)
+        appli.reglages.sortieEnCours = jsonReprise
+        appli.reglages.basculerSeanceProgramme(seance.id, faiteParJournal = true)
+        val active = creerSortieActive(reprise, Programme(seance.miseAPlat()), guidage = null)
+        repeat(5) {
+            active.calibration.enregistrerSegment(Allure.FOOTING, distanceMetres = 28.0, dureeSecondes = 10.0, precisionMetres = 5f)
+        }
+        val vitessesAvant = appli.reglages.profilVitesses.value
+
+        val echec = finaliserBilanSortie(
+            a = active,
+            terminee = true,
+            reglages = appli.reglages,
+            depot = appli.depot,
+            enregistrerSortie = { throw IllegalStateException("Disque plein") },
+        )
+        assertFalse(echec.enregistree)
+        assertNull(echec.vueFinie.sortieId)
+        assertEquals(jsonReprise, appli.reglages.sortieEnCours)
+        assertEquals(vitessesAvant, appli.reglages.profilVitesses.value)
+        assertTrue(seance.id in appli.reglages.seancesDecochees.value)
+
+        // Une reprise d'une autre sortie plus récente ne doit pas être effacée par la finalisation de la précédente.
+        val reprisePlusRecente = reprise.copy(debutEpochMs = 1_765_000_099_999L, departElapsedMs = reprise.departElapsedMs + 99_999L)
+        val jsonPlusRecente = Sauvegarde.jsonCompact.encodeToString(RepriseSortie.serializer(), reprisePlusRecente)
+        appli.reglages.sortieEnCours = jsonPlusRecente
+        val succesAutre = finaliserBilanSortie(
+            a = active,
+            terminee = true,
+            reglages = appli.reglages,
+            depot = appli.depot,
+            enregistrerSortie = {},
+        )
+        assertTrue(succesAutre.enregistree)
+        assertEquals(jsonPlusRecente, appli.reglages.sortieEnCours)
+        assertTrue(appli.reglages.profilVitesses.value != vitessesAvant)
+
+        // Quand sortieEnCours correspond bien à la sortie enregistrée, il est effacé une fois l'écriture réussie.
+        appli.reglages.sortieEnCours = jsonReprise
+        val succes = finaliserBilanSortie(
+            a = active,
+            terminee = true,
+            reglages = appli.reglages,
+            depot = appli.depot,
+            enregistrerSortie = {},
+        )
+        assertTrue(succes.enregistree)
+        assertEquals(succes.sortie.id, succes.vueFinie.sortieId)
+        assertNull(appli.reglages.sortieEnCours)
+        assertFalse(seance.id in appli.reglages.seancesDecochees.value)
+    }
+
+    @Test
+    fun `arret suivi immediatement de onDestroy enregistre la sortie sur scopeAppli`() {
+        val service = demarrer()
+        attendreEnCours()
+        avancer(12)
+
+        SortieService.arreter(appli)
+        service.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        service.destroy()
+
+        val sorties = attendreJournal()
+        attendreVueFinie()
+        assertEquals(1, sorties.size)
+        assertFalse(sorties[0].terminee)
+        assertNull(appli.reglages.sortieEnCours)
+        assertTrue(SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie)
+    }
+
+    @Test
+    fun `demarrer persiste parcoursADemarrer et le service le consomme`() {
+        val parcours = ParcoursBoucle(
+            depart = PointGps(48.8566, 2.3522),
+            points = listOf(PointGps(48.8566, 2.3522), PointGps(48.8600, 2.3560), PointGps(48.8566, 2.3522)),
+            distanceTotaleMetres = 1200,
+            instructions = listOf(InstructionGps(DirectionVirage.DEPART, "Rue Test", PointGps(48.8566, 2.3522), 0.0)),
+        )
+        runBlocking { appli.depot.enregistrer(seance) }
+
+        SortieService.demarrer(appli, seance.id, parcours)
+        val intent = shadowOf(appli).nextStartedService
+        // Une nouvelle instance de Reglages relit bien le parcours persisté avant même onStartCommand.
+        assertEquals(parcours, Reglages(appli).parcoursADemarrer)
+
+        val controller = Robolectric.buildService(SortieService::class.java, intent).create().startCommand(0, 1)
+        assertNull(appli.reglages.parcoursADemarrer)
+        attendreEnCours()
+        val vue = SortieEnDirect.vue.value as? SortieEnDirect.Vue.EnCours
+        assertTrue("Le guidage GPS doit être actif à partir du parcours persisté", vue?.guidage != null)
+
+        SortieService.arreter(appli)
+        controller.get().onStartCommand(shadowOf(appli).nextStartedService, 0, 2)
+        attendreJournal()
+        attendreServiceArrete(controller)
+
+        // Un démarrage sans parcours efface un éventuel ancien parcours restant.
+        appli.reglages.parcoursADemarrer = parcours
+        SortieService.demarrer(appli, seance.id, parcours = null)
+        assertNull(appli.reglages.parcoursADemarrer)
     }
 }

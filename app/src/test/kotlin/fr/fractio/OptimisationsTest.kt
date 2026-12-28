@@ -1,5 +1,6 @@
 package fr.fractio
 
+import android.Manifest
 import android.content.Intent
 import android.os.Looper
 import android.os.SystemClock
@@ -57,6 +58,16 @@ class OptimisationsTest {
         return runBlocking { appli.depot.journal.first() }
     }
 
+    /** Attend que la finalisation lancée sur scopeAppli ait publié la vue de fin (après nettoyage et décoches). */
+    private fun attendreVueFinie() {
+        val limiteNs = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < limiteNs) {
+            if (SortieEnDirect.vue.value is SortieEnDirect.Vue.Finie) return
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            Thread.sleep(20)
+        }
+    }
+
     @Test
     fun `depot resout le catalogue et copie avec nom unique`() = runBlocking {
         val seanceCat = appli.depot.seance("cat-circuit-decouverte-30-90")
@@ -112,6 +123,7 @@ class OptimisationsTest {
         assertNotNull(service.get())
 
         val sorties = attendreJournal { liste -> liste.any { it.nomSeance == "Reprise finie" && it.terminee } }
+        attendreVueFinie()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
         assertTrue("La sortie reprise après fin doit être enregistrée", sorties.any { it.nomSeance == "Reprise finie" && it.terminee })
@@ -253,6 +265,7 @@ class OptimisationsTest {
             .startCommand(0, 1)
 
         val sorties = attendreJournal { liste -> liste.any { it.debutEpochMs == 1765000000123L } }
+        attendreVueFinie()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
 
         val sortie = sorties.firstOrNull { it.debutEpochMs == 1765000000123L }
@@ -283,5 +296,74 @@ class OptimisationsTest {
         // Entrée corrompue ou vide : repli propre sur l'onglet Séances
         assertEquals(Destination.Onglets(Onglet.SEANCES), decoderDestination(emptyList()))
         assertEquals(Destination.Onglets(Onglet.SEANCES), decoderDestination(listOf("inconnue")))
+    }
+
+    @Test
+    fun `resoudreParcoursApresAutorisations demarre sans guidage GPS si la localisation est refusee`() {
+        val parcours = ParcoursBoucle(
+            depart = PointGps(48.8566, 2.3522),
+            points = listOf(PointGps(48.8566, 2.3522), PointGps(48.8600, 2.3560), PointGps(48.8566, 2.3522)),
+            distanceTotaleMetres = 1200,
+            instructions = emptyList(),
+        )
+
+        // Refus des deux permissions de localisation sans autorisation système préalable : pas de guidage GPS.
+        assertNull(
+            resoudreParcoursApresAutorisations(
+                parcours = parcours,
+                resultats = mapOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION to false,
+                    Manifest.permission.ACCESS_COARSE_LOCATION to false,
+                    Manifest.permission.POST_NOTIFICATIONS to true,
+                ),
+                gpsAutoriseSysteme = false,
+            ),
+        )
+        // Boîte annulée / réponse vide sans autorisation préalable : pas de guidage GPS.
+        assertNull(
+            resoudreParcoursApresAutorisations(
+                parcours = parcours,
+                resultats = emptyMap(),
+                gpsAutoriseSysteme = false,
+            ),
+        )
+        // Localisation approximative seule accordée : guidage GPS conservé.
+        assertEquals(
+            parcours,
+            resoudreParcoursApresAutorisations(
+                parcours = parcours,
+                resultats = mapOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION to false,
+                    Manifest.permission.ACCESS_COARSE_LOCATION to true,
+                ),
+                gpsAutoriseSysteme = false,
+            ),
+        )
+        // Localisation précise accordée : guidage GPS conservé.
+        assertEquals(
+            parcours,
+            resoudreParcoursApresAutorisations(
+                parcours = parcours,
+                resultats = mapOf(Manifest.permission.ACCESS_FINE_LOCATION to true),
+                gpsAutoriseSysteme = false,
+            ),
+        )
+        // Refus de mise à niveau précise alors qu'approximative déjà accordée : guidage GPS conservé.
+        assertEquals(
+            parcours,
+            resoudreParcoursApresAutorisations(
+                parcours = parcours,
+                resultats = mapOf(Manifest.permission.ACCESS_FINE_LOCATION to false),
+                gpsAutoriseSysteme = true,
+            ),
+        )
+        // Demande sans parcours GPS : reste null même si le GPS est autorisé.
+        assertNull(
+            resoudreParcoursApresAutorisations(
+                parcours = null,
+                resultats = mapOf(Manifest.permission.ACCESS_FINE_LOCATION to true),
+                gpsAutoriseSysteme = true,
+            ),
+        )
     }
 }

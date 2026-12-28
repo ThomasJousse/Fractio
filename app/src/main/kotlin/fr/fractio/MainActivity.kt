@@ -1,9 +1,11 @@
 package fr.fractio
 
+import android.Manifest
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.Seance
 import fr.fractio.donnees.ModeTheme
+import fr.fractio.gps.CapteurGps
 import fr.fractio.sortie.LecteurAudio
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
@@ -88,6 +91,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+internal fun resoudreParcoursApresAutorisations(
+    parcours: ParcoursBoucle?,
+    resultats: Map<String, Boolean>,
+    gpsAutoriseSysteme: Boolean,
+): ParcoursBoucle? {
+    if (parcours == null) return null
+    val accordeeDansReponse = resultats[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+        resultats[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    return if (accordeeDansReponse || gpsAutoriseSysteme) parcours else null
+}
+
 private var voixVerifiee = false
 
 @Composable
@@ -114,17 +128,24 @@ private fun AppFractio() {
 
     // Lancement effectif (avec ou sans parcours GPS) : ne demande que les autorisations manquantes.
     var idADemarrer by rememberSaveable { mutableStateOf<String?>(null) }
-    val autorisations = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val autorisations = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resultats ->
         val parcours = reglages.parcoursADemarrer
         reglages.parcoursADemarrer = null
-        idADemarrer?.let { SortieService.demarrer(context, it, parcours) }
+        val parcoursAutorise = resoudreParcoursApresAutorisations(
+            parcours = parcours,
+            resultats = resultats,
+            gpsAutoriseSysteme = CapteurGps.autorisationAccordee(context),
+        )
+        if (parcours != null && parcoursAutorise == null) {
+            Log.i("FractioSortie", "Localisation refusée : démarrage de la sortie sans guidage GPS.")
+        }
+        idADemarrer?.let { SortieService.demarrer(context, it, parcoursAutorise) }
         idADemarrer = null
         (destination as? Destination.DepartBoucle)?.let { destination = it.retour }
     }
     val lancerSortie: (Seance, ParcoursBoucle?) -> Unit = { s, parcours ->
         val manquantes = autorisationsSortie(avecGps = parcours != null).filterNot { autorisee(context, it) }
         if (manquantes.isEmpty()) {
-            reglages.parcoursADemarrer = null
             (destination as? Destination.DepartBoucle)?.let { destination = it.retour }
             SortieService.demarrer(context, s.id, parcours)
         } else if (idADemarrer == null) {

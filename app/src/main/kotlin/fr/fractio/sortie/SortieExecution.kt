@@ -11,6 +11,7 @@ import fr.fractio.core.AnalyseurProgression
 import fr.fractio.core.Annonces
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.Programme
+import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Signal
 import fr.fractio.core.Sortie
 import fr.fractio.core.description
@@ -187,23 +188,41 @@ internal suspend fun finaliserBilanSortie(
     terminee: Boolean,
     reglages: Reglages,
     depot: Depot,
+    enregistrerSortie: suspend (Sortie) -> Unit = depot::ajouterSortie,
 ): ResultatFinalisationSortie {
-    if (a.avecGuidageGps) reglages.calibrerVitesses(a.calibration.vitessesObservees())
     val bilan = construireBilanSortie(a, terminee)
-    reglages.sortieEnCours = null
-    if (terminee) {
-        reglages.reinitialiserDecoche(bilan.seanceOriginaleId)
-        if (a.seance.id != bilan.seanceOriginaleId) reglages.reinitialiserDecoche(a.seance.id)
-    }
     val enregistree = try {
-        depot.ajouterSortie(bilan.sortie)
+        enregistrerSortie(bilan.sortie)
         true
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         Log.e(TAG_SORTIE, "Échec de l'enregistrement de la sortie", e)
         false
     }
+    if (enregistree) {
+        effacerSortieEnCoursSiCorrespond(reglages, a)
+        if (a.avecGuidageGps) reglages.calibrerVitesses(a.calibration.vitessesObservees())
+        if (terminee) {
+            reglages.reinitialiserDecoche(bilan.seanceOriginaleId)
+            if (a.seance.id != bilan.seanceOriginaleId) reglages.reinitialiserDecoche(a.seance.id)
+        }
+    }
     val vueFinie = if (enregistree) bilan.vueFinie else bilan.vueFinie.copy(sortieId = null)
     return ResultatFinalisationSortie(sortie = bilan.sortie, vueFinie = vueFinie, enregistree = enregistree)
+}
+
+private fun effacerSortieEnCoursSiCorrespond(reglages: Reglages, a: SortieActive) {
+    val texte = reglages.sortieEnCours ?: return
+    val reprise = try {
+        Sauvegarde.jsonCompact.decodeFromString(RepriseSortie.serializer(), texte)
+    } catch (e: Exception) {
+        Log.w(TAG_SORTIE, "Reprise illisible lors du nettoyage de fin de sortie", e)
+        null
+    }
+    if (reprise == null || (reprise.debutEpochMs == a.debutEpochMs && reprise.departElapsedMs == a.departElapsedMs)) {
+        reglages.sortieEnCours = null
+    }
 }
 
 /**

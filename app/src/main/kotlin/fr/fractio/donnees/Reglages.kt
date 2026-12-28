@@ -70,7 +70,7 @@ class Reglages internal constructor(
         prefs.edit { if (valeur == null) remove(CLE_SORTIE) else putString(CLE_SORTIE, valeur) }
     }
 
-    /** Parcours GPS en attente pendant la demande d'autorisations avant le départ. */
+    /** Parcours GPS en attente pendant la demande d'autorisations ou le démarrage du service. */
     var parcoursADemarrer: ParcoursBoucle?
         get() {
             val brut = prefs.getString(CLE_PARCOURS_A_DEMARRER, null) ?: return null
@@ -82,7 +82,7 @@ class Reglages internal constructor(
                 null
             }
         }
-        set(v) = prefs.edit {
+        set(v) = prefs.edit(commit = true) {
             if (v == null) {
                 remove(CLE_PARCOURS_A_DEMARRER)
             } else {

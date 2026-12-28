@@ -21,10 +21,10 @@
 - [x] Ajouter les tests de non-régression dans `SortieServiceTest.kt` (sortie terminée vs sortie arrêtée, tolérance aux erreurs) et valider la chaîne complète (`:core:test`, `:app:testDebugUnitTest`, `:app:lintRelease`, `:app:assembleRelease`)
 
 ## Lot 5 — Fiabiliser la fin de sortie, le démarrage GPS et le refus de localisation
-- [ ] Enregistrer la sortie au journal sur `appli.scopeAppli` avec gestion d'erreur et n'effacer `sortieEnCours` qu'une fois l'écriture réussie (`SortieService.kt`)
-- [ ] Remplacer la variable statique `parcoursEnAttente` en RAM par la persistance (`parcoursADemarrer`) pour ne pas perdre la boucle choisie au démarrage (`SortieService.kt`, `MainActivity.kt`)
-- [ ] Vérifier le résultat de la permission de localisation après la demande dans `MainActivity.kt` : en cas de refus, démarrer sans guidage GPS plutôt qu'afficher un bandeau GPS figé à 0 m
-- [ ] Couvrir ces scénarios par des tests Robolectric dédiés (`SortieServiceTest.kt` / `OptimisationsTest.kt`)
+- [x] Enregistrer la sortie au journal sur `appli.scopeAppli` avec gestion d'erreur et n'effacer `sortieEnCours` qu'une fois l'écriture réussie (`SortieService.kt`)
+- [x] Remplacer la variable statique `parcoursEnAttente` en RAM par la persistance (`parcoursADemarrer`) pour ne pas perdre la boucle choisie au démarrage (`SortieService.kt`, `MainActivity.kt`)
+- [x] Vérifier le résultat de la permission de localisation après la demande dans `MainActivity.kt` : en cas de refus, démarrer sans guidage GPS plutôt qu'afficher un bandeau GPS figé à 0 m
+- [x] Couvrir ces scénarios par des tests Robolectric dédiés (`SortieServiceTest.kt` / `OptimisationsTest.kt`)
 
 ## Lot 6 — Terminer le durcissement réseau, la validation JSON et les derniers retours d'erreur
 - [ ] Plafonner la taille des réponses HTTP dans `RouteurRequetes.kt` et journaliser les replis ORS / Valhalla / OSRM dans `RouteurBoucle.kt`
