@@ -8,8 +8,9 @@ import fr.fractio.core.NettoyageInstructionsGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.double
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -126,9 +127,11 @@ internal fun parserReponseOsrm(corps: String, departDefaut: PointGps): ParcoursB
                 val estDepartIntermediaire = dir == DirectionVirage.DEPART && instructions.isNotEmpty()
                 val estArriveeIntermediaire = dir == DirectionVirage.ARRIVEE && legIdx < legs.lastIndex
                 if (!estDepartIntermediaire && !estArriveeIntermediaire) {
-                    val loc = maneuver["location"]?.jsonArray
-                    val pt = if (loc != null && loc.size >= 2) {
-                        PointGps(loc[1].jsonPrimitive.double, loc[0].jsonPrimitive.double)
+                    val loc = maneuver["location"] as? JsonArray
+                    val lon = (loc?.getOrNull(0) as? JsonPrimitive)?.doubleOrNull
+                    val lat = (loc?.getOrNull(1) as? JsonPrimitive)?.doubleOrNull
+                    val pt = if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
+                        PointGps(lat, lon)
                     } else {
                         departDefaut
                     }
@@ -166,7 +169,7 @@ internal fun parserReponseOsrm(corps: String, departDefaut: PointGps): ParcoursB
     )
 }
 
-internal fun parserReponseOrs(corps: String, departDefaut: PointGps): ParcoursBoucle {
+internal fun parserReponseOrs(corps: String): ParcoursBoucle {
     val racine = jsonRouteur.parseToJsonElement(corps).jsonObject
     val route = racine["routes"]?.jsonArray?.firstOrNull()?.jsonObject
         ?: throw RouteurBoucle.Erreur("Aucun itinéraire OpenRouteService.")

@@ -288,7 +288,7 @@ class RondsPointsGuidageTest {
             }
         """.trimIndent()
 
-        val parcours = RouteurBoucle.parserOrs(json, paris)
+        val parcours = RouteurBoucle.parserOrs(json)
         assertEquals(listOf(DirectionVirage.DEPART, DirectionVirage.ROND_POINT, DirectionVirage.ARRIVEE), parcours.instructions.map { it.direction })
         val rp = parcours.instructions[1]
         assertEquals(2, rp.sortieRondPoint)
@@ -318,5 +318,51 @@ class RondsPointsGuidageTest {
 
         regleCompose.onNodeWithText("◎").assertIsDisplayed()
         regleCompose.onNodeWithText("Au rond-point, à gauche, troisième sortie, Boulevard Voltaire").assertIsDisplayed()
+    }
+
+    @Test
+    fun `osrm gere les coordonnees location partielles ou invalides sans echouer`() {
+        val trace = traceRondPoint(capSortieDegres = 90.0)
+        val geom = encoderPolyline(trace.points, precision = 5)
+        val dRing = trace.distSortie - trace.distEntree
+        val dExit = GeometrieGps.longueurTraceMetres(trace.points) - trace.distSortie
+        val json = """
+            {
+              "routes": [
+                {
+                  "distance": ${GeometrieGps.longueurTraceMetres(trace.points)},
+                  "geometry": "$geom",
+                  "legs": [
+                    {
+                      "steps": [
+                        {"distance": ${trace.distEntree}, "name": "Rue Départ", "maneuver": {"type": "depart", "location": [${paris.lon}]}},
+                        {"distance": $dRing, "name": "Rond-point", "maneuver": {"type": "roundabout", "exit": 1, "location": ["invalide", ${paris.lat}]}},
+                        {"distance": 30.0, "name": "Avenue Sortie", "maneuver": {"type": "exit roundabout", "location": [${paris.lon}, null]}},
+                        {"distance": 30.0, "name": "Rue Droite", "maneuver": {"type": "turn", "modifier": "right", "location": [${paris.lon}, null]}},
+                        {"distance": ${(dExit - 60.0).coerceAtLeast(10.0)}, "name": "Rue Gauche", "maneuver": {"type": "turn", "modifier": "left", "location": null}},
+                        {"distance": 0.0, "name": "Rue Gauche", "maneuver": {"type": "arrive", "location": [{}, ${paris.lat}]}}
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parcours = RouteurBoucle.parserOsrm(json, paris)
+        assertEquals(
+            listOf(
+                DirectionVirage.DEPART,
+                DirectionVirage.ROND_POINT,
+                DirectionVirage.DROITE,
+                DirectionVirage.GAUCHE,
+                DirectionVirage.ARRIVEE,
+            ),
+            parcours.instructions.map { it.direction },
+        )
+        assertTrue(parcours.instructions.all { it.point == paris })
+        val rp = parcours.instructions[1]
+        assertEquals("Avenue Sortie", rp.nomRue)
+        assertEquals(DirectionVirage.DROITE, rp.directionSortieRondPoint)
     }
 }

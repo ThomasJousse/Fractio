@@ -96,7 +96,7 @@ internal fun boucleOrs(depart: PointGps, distanceCibleMetres: Double, seed: Int,
         )
     }.toString()
     val reponse = requetePost("https://api.openrouteservice.org/v2/directions/foot-walking/json", corps, cle)
-    return parserReponseOrs(reponse, depart)
+    return parserReponseOrs(reponse)
 }
 
 internal fun itineraireOrs(waypoints: List<PointGps>, cle: String): ParcoursBoucle {
@@ -113,7 +113,7 @@ internal fun itineraireOrs(waypoints: List<PointGps>, cle: String): ParcoursBouc
         put("instructions", true)
     }.toString()
     val reponse = requetePost("https://api.openrouteservice.org/v2/directions/foot-walking/json", corps, cle)
-    return parserReponseOrs(reponse, waypoints.first())
+    return parserReponseOrs(reponse)
 }
 
 private fun requeteGet(url: String): String {

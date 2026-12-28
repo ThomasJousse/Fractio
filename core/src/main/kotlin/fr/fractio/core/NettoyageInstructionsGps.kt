@@ -193,8 +193,7 @@ object NettoyageInstructionsGps {
             val instr = resultat[idx]
             if (!estInstructionFaible(instr.direction)) continue
             val d = instr.distanceDepuisDepartMetres
-            val zone = zones.firstOrNull { d in (it.debut - MARGE_ROND_POINT_M)..(it.fin + MARGE_ROND_POINT_M) }
-                ?: continue
+            val zone = trouverZoneRondPoint(zones, idx, d) ?: continue
             indicesASupprimer += idx
             // Si une instruction faible juste après la sortie porte le nom de rue manquant, on le récupère.
             val estApresSortie = if (zone.fin > zone.debut) d >= zone.fin else d > zone.debut
@@ -204,6 +203,38 @@ object NettoyageInstructionsGps {
             }
         }
         return resultat.filterIndexed { idx, _ -> idx !in indicesASupprimer }
+    }
+
+    private fun trouverZoneRondPoint(
+        zones: List<ZoneRondPoint>,
+        idx: Int,
+        distanceMetres: Double,
+    ): ZoneRondPoint? {
+        var meilleureZone: ZoneRondPoint? = null
+        var meilleureDistance = Double.POSITIVE_INFINITY
+        for (k in zones.indices) {
+            val zone = zones[k]
+            val prec = zones.getOrNull(k - 1)
+            val suiv = zones.getOrNull(k + 1)
+            // Empêche un rond-point d'absorber une instruction située au niveau ou au-delà d'un voisin.
+            if (prec != null && (idx <= prec.index || distanceMetres < prec.fin)) continue
+            if (suiv != null && (idx >= suiv.index || distanceMetres > suiv.debut)) continue
+            if (distanceMetres !in (zone.debut - MARGE_ROND_POINT_M)..(zone.fin + MARGE_ROND_POINT_M)) continue
+            val dist = distanceAZone(distanceMetres, zone)
+            // En cas d'égalité entre deux ronds-points distants de moins de 60 m, on rattache au suivant
+            // (approche) pour éviter d'attribuer son nom de rue à la sortie du précédent.
+            if (dist <= meilleureDistance) {
+                meilleureDistance = dist
+                meilleureZone = zone
+            }
+        }
+        return meilleureZone
+    }
+
+    private fun distanceAZone(distanceMetres: Double, zone: ZoneRondPoint): Double = when {
+        distanceMetres < zone.debut -> zone.debut - distanceMetres
+        distanceMetres > zone.fin -> distanceMetres - zone.fin
+        else -> 0.0
     }
 
     private fun filtrerDoublons(liste: List<InstructionGps>): List<InstructionGps> =

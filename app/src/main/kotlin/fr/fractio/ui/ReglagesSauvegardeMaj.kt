@@ -67,7 +67,7 @@ internal fun SectionSauvegarde() {
                     val texte = depot.exporter(reglages)
                     withContext(Dispatchers.IO) {
                         val flux = context.contentResolver.openOutputStream(uri, "wt")
-                            ?: throw IllegalStateException("Impossible d'ouvrir le fichier en écriture.")
+                            ?: error("Impossible d'ouvrir le fichier en écriture.")
                         flux.use { it.write(texte.toByteArray()) }
                     }
                     "Sauvegarde enregistrée."
@@ -94,7 +94,7 @@ internal fun SectionSauvegarde() {
                 message = try {
                     val texte = withContext(Dispatchers.IO) {
                         val flux = context.contentResolver.openInputStream(uri)
-                            ?: throw IllegalStateException("Impossible d'ouvrir le fichier en lecture.")
+                            ?: error("Impossible d'ouvrir le fichier en lecture.")
                         flux.use { lireTexteBorne(it, TAILLE_MAX_IMPORT_OCTETS) }
                     }
                     val r = depot.importer(texte, reglages)
@@ -294,8 +294,8 @@ internal fun lireTexteBorne(flux: InputStream, tailleMaxOctets: Int): String {
         val n = flux.read(tampon)
         if (n < 0) break
         total += n
-        if (total > tailleMaxOctets) {
-            throw IllegalArgumentException("Ce fichier est trop volumineux pour être une sauvegarde Fractio.")
+        require(total <= tailleMaxOctets) {
+            "Ce fichier est trop volumineux pour être une sauvegarde Fractio."
         }
         sortie.write(tampon, 0, n)
     }

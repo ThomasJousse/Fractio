@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 
@@ -53,6 +54,7 @@ class DetecteurAppel(private val context: Context) {
             @Suppress("DEPRECATION")
             telephonie.callState != TelephonyManager.CALL_STATE_IDLE
         } catch (e: SecurityException) {
+            Log.w(TAG, "Lecture de l'état d'appel refusée (${e::class.simpleName})")
             false
         }
     }
@@ -70,8 +72,8 @@ class DetecteurAppel(private val context: Context) {
         try {
             audio.addOnModeChangedListener(executeur, listenerMode)
             ecouteModeAudio = listenerMode
-        } catch (_: Exception) {
-            // Repli sur la lecture directe de audio.mode
+        } catch (e: Exception) {
+            Log.w(TAG, "Écoute des changements de mode audio indisponible (${e::class.simpleName}), repli direct")
         }
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
             val cb = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
@@ -84,7 +86,8 @@ class DetecteurAppel(private val context: Context) {
                 telephonie.registerTelephonyCallback(executeur, cb)
                 callbackTelephone = cb
                 ecouteTelephoneActive = true
-            } catch (_: SecurityException) {
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Enregistrement de l'écoute d'appel refusé (${e::class.simpleName})")
                 ecouteTelephoneActive = false
             }
         }
@@ -95,17 +98,23 @@ class DetecteurAppel(private val context: Context) {
         (ecouteModeAudio as? AudioManager.OnModeChangedListener)?.let {
             try {
                 audio.removeOnModeChangedListener(it)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Retrait de l'écouteur de mode audio échoué (${e::class.simpleName})")
             }
         }
         ecouteModeAudio = null
         (callbackTelephone as? TelephonyCallback)?.let {
             try {
                 telephonie.unregisterTelephonyCallback(it)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Retrait de l'écouteur d'appel échoué (${e::class.simpleName})")
             }
         }
         callbackTelephone = null
         ecouteTelephoneActive = false
+    }
+
+    companion object {
+        private const val TAG = "FractioAppel"
     }
 }

@@ -11,10 +11,10 @@
 - [x] Ajouter les tests UI correspondants dans `FinSortieAnticipeeUiTest.kt` et `JournalBilanGlobalUiTest.kt` (accessibilité de `BoutonMaintenir`, sélecteur de période sur écran étroit et rafraîchissement de période)
 
 ## Lot 3 — Corriger les ronds-points rapprochés, tracer les erreurs silencieuses et solder la dette Detekt
-- [ ] Empêcher l'absorption inter-ronds-points dans `NettoyageInstructionsGps.kt` (`absorberParasitesRondsPoints`) lorsque deux ronds-points sont distants de moins de 60 m, afin de ne pas rattacher le nom de rue d'une instruction intermédiaire au mauvais rond-point, et sécuriser la lecture des coordonnées OSRM (`doubleOrNull`) dans `RouteurParseurs.kt`
-- [ ] Journaliser sobrement (sans données sensibles) les exceptions actuellement avalées dans `SortieReprise.kt`, `CarteBoucle.kt`, `ControleurCarte.kt`, `SortieGpsControleur.kt` et `DetecteurAppel.kt`
-- [ ] Nettoyer les 7 alertes restantes de `app/detekt-baseline.xml` (notamment `departDefaut` inutilisé dans `RouteurParseurs.kt`, `SwallowedException`, `InstanceOfCheckForException`, `UseCheckOrError`, `UseRequire`) et vérifier `:core:detekt` et `:app:detekt` sans baseline résiduelle
-- [ ] Ajouter les tests unitaires dédiés dans `NettoyageInstructionsGpsTest.kt` (deux ronds-points rapprochés < 60 m) et `RondsPointsGuidageTest.kt` (coordonnées OSRM partielles/invalides)
+- [x] Empêcher l'absorption inter-ronds-points dans `NettoyageInstructionsGps.kt` (`absorberParasitesRondsPoints`) lorsque deux ronds-points sont distants de moins de 60 m, afin de ne pas rattacher le nom de rue d'une instruction intermédiaire au mauvais rond-point, et sécuriser la lecture des coordonnées OSRM (`doubleOrNull`) dans `RouteurParseurs.kt`
+- [x] Journaliser sobrement (sans données sensibles) les exceptions actuellement avalées dans `SortieReprise.kt`, `CarteBoucle.kt`, `ControleurCarte.kt`, `SortieGpsControleur.kt` et `DetecteurAppel.kt`
+- [x] Nettoyer les 7 alertes restantes de `app/detekt-baseline.xml` (notamment `departDefaut` inutilisé dans `RouteurParseurs.kt`, `SwallowedException`, `InstanceOfCheckForException`, `UseCheckOrError`, `UseRequire`) et vérifier `:core:detekt` et `:app:detekt` sans baseline résiduelle
+- [x] Ajouter les tests unitaires dédiés dans `NettoyageInstructionsGpsTest.kt` (deux ronds-points rapprochés < 60 m) et `RondsPointsGuidageTest.kt` (coordonnées OSRM partielles/invalides)
 
 ## Lot 4 — Alléger les écrans Journal et Réglages
 - [ ] Découper `JournalBilanGlobal.kt` (431 lignes) et `EcranJournal.kt` (325 lignes) en sous-fichiers courts (< 300 lignes) et cohérents par responsabilité, sans aucun changement fonctionnel ni visuel

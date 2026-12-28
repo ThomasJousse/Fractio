@@ -137,7 +137,7 @@ class GpsAndroidTest {
               ]
             }
         """.trimIndent()
-        val p = RouteurBoucle.parserOrs(json, paris)
+        val p = RouteurBoucle.parserOrs(json)
         assertEquals(3120, p.distanceTotaleMetres)
         assertEquals("OpenRouteService", p.source)
         assertTrue(p.instructions.any { it.direction == DirectionVirage.DROITE && it.nomRue == "Boulevard Voltaire" })

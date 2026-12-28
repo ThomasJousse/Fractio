@@ -1,6 +1,7 @@
 package fr.fractio.sortie
 
 import android.os.SystemClock
+import android.util.Log
 import fr.fractio.core.AccumulateurCalibration
 import fr.fractio.core.AccumulateurStatsSortie
 import fr.fractio.core.EtatCalibration
@@ -65,11 +66,14 @@ internal fun sauverRepriseSortie(reglages: Reglages, reprise: RepriseSortie, asy
     }
 }
 
+private const val TAG_REPRISE = "FractioReprise"
+
 internal fun lireRepriseSortie(reglages: Reglages): RepriseValidee? {
     val texte = reglages.sortieEnCours ?: return null
     val reprise = try {
         Sauvegarde.jsonCompact.decodeFromString(RepriseSortie.serializer(), texte)
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        Log.w(TAG_REPRISE, "Impossible de relire la reprise de sortie (${e::class.simpleName}), état réinitialisé")
         reglages.sortieEnCours = null
         return null
     }

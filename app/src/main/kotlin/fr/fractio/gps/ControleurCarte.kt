@@ -1,6 +1,7 @@
 package fr.fractio.gps
 
 import android.graphics.Paint
+import android.util.Log
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import org.osmdroid.util.BoundingBox
@@ -175,7 +176,8 @@ internal class ControleurCarte(private val mapView: MapView) {
         mapView.post {
             try {
                 mapView.zoomToBoundingBox(bbox, false, 72)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG_CARTE, "Cadrage automatique impossible (${e::class.simpleName}), recentrage sur le départ")
                 mapView.controller.setCenter(departPt)
             }
         }

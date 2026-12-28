@@ -3,6 +3,7 @@ package fr.fractio.gps
 import android.content.Context
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ internal val filtreCarteSombre = ColorMatrixColorFilter(
 
 internal const val CACHE_TUILES_MAX_OCTETS = 50L * 1024L * 1024L
 internal const val CACHE_TUILES_TRIM_OCTETS = 40L * 1024L * 1024L
+internal const val TAG_CARTE = "FractioCarte"
 
 private var osmdroidConfigure = false
 
@@ -88,7 +90,8 @@ fun CarteBoucle(
                 maxZoomLevel = 19.0
                 controller.setZoom(15.5)
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG_CARTE, "Initialisation de la carte OSM impossible (${t::class.simpleName})")
             null
         }
     }

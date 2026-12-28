@@ -5,7 +5,7 @@
 - **Modules :**
   - `:core` — moteur métier pur Kotlin (séances, mise à plat, GPS, guidage, stats, sauvegarde JSON avec `kotlinx.serialization`), sans dépendance Android.
   - `:app` — application Android Jetpack Compose (Material 3), Room 2.6.1, osmdroid 6.1.20, Health Connect 1.1.0, Foreground Service audio/GPS (`SortieService`).
-- **Tests & qualité :** JUnit 4 (`:core`), Robolectric 4.14.1 + Compose UI Test (`:app`), Detekt 1.23.8 (`config/detekt/detekt.yml`, baseline temporaire `app/detekt-baseline.xml`).
+- **Tests & qualité :** JUnit 4 (`:core`), Robolectric 4.14.1 + Compose UI Test (`:app`), Detekt 1.23.8 (`config/detekt/detekt.yml`, zéro baseline résiduelle).
 
 ## Commandes vérifiées
 Sous Windows PowerShell (avec `ANDROID_HOME` pointant sur le SDK Android, ex. `$env:LOCALAPPDATA\Android\Sdk`) :

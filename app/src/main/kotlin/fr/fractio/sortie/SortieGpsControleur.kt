@@ -3,6 +3,7 @@ package fr.fractio.sortie
 import android.content.Context
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import fr.fractio.core.AnnoncesGps
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.GeometrieGps
@@ -152,7 +153,9 @@ internal class SortieGpsControleur(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                val motif = if (estAjustement) "ajustement" else "hors parcours"
+                Log.w(TAG, "Échec du recalcul GPS ($motif : ${e::class.simpleName})")
                 if (estActive(a) && !estAjustement && !enAppel()) {
                     direSecondaire(AnnoncesGps.horsParcoursHorsLigne())
                 }
@@ -166,6 +169,7 @@ internal class SortieGpsControleur(
     }
 
     companion object {
+        private const val TAG = "FractioSortieGps"
         private const val INTERVALLE_SAUVEGARDE_REPRISE_MS = 15_000L
     }
 }

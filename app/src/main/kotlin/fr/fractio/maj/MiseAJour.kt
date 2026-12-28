@@ -28,7 +28,7 @@ object MiseAJour {
         val sha256: String? = null,
     )
 
-    class Erreur(message: String) : Exception(message)
+    class Erreur(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     private const val TAG = "FractioMiseAJour"
 
@@ -172,7 +172,7 @@ object MiseAJour {
         } catch (e: Exception) {
             installateur.abandonSession(id)
             Log.w(TAG, "Échec de l'installation de la mise à jour", e)
-            throw Erreur("Installation impossible : ${e.message ?: "erreur inconnue"}")
+            throw Erreur("Installation impossible : ${e.message ?: "erreur inconnue"}", e)
         }
     }
 

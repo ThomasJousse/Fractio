@@ -21,7 +21,7 @@ object RouteurBoucle {
 
     private const val TAG = "FractioRouteur"
 
-    class Erreur(message: String) : Exception(message)
+    class Erreur(message: String, cause: Throwable? = null) : Exception(message, cause)
 
     /** Génère une boucle partant et revenant à [depart] pour environ [distanceCibleMetres]. */
     suspend fun genererBoucle(
@@ -78,10 +78,13 @@ object RouteurBoucle {
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: Erreur) {
+            journaliserRepli("Génération de boucle", "OSRM", null, e)
+            val detail = e.message.orEmpty().takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+            throw Erreur("Impossible de calculer la boucle (vérifie ta connexion internet).$detail", e)
         } catch (e: Exception) {
             journaliserRepli("Génération de boucle", "OSRM", null, e)
-            val detail = if (e is Erreur && e.message.orEmpty().isNotBlank()) " ${e.message}" else ""
-            throw Erreur("Impossible de calculer la boucle (vérifie ta connexion internet).$detail")
+            throw Erreur("Impossible de calculer la boucle (vérifie ta connexion internet).", e)
         }
     }
 
@@ -122,10 +125,13 @@ object RouteurBoucle {
             return@withContext itineraireOsrm(waypoints)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: Erreur) {
+            journaliserRepli("Recalcul du retour", "OSRM", null, e)
+            val detail = e.message.orEmpty().takeIf { it.isNotBlank() }?.let { " : $it" } ?: "."
+            throw Erreur("Recalcul impossible hors réseau$detail", e)
         } catch (e: Exception) {
             journaliserRepli("Recalcul du retour", "OSRM", null, e)
-            val detail = if (e is Erreur && e.message.orEmpty().isNotBlank()) " : ${e.message}" else "."
-            throw Erreur("Recalcul impossible hors réseau$detail")
+            throw Erreur("Recalcul impossible hors réseau.", e)
         }
     }
 
@@ -141,8 +147,8 @@ object RouteurBoucle {
     internal fun parserOsrm(corps: String, departDefaut: PointGps): ParcoursBoucle =
         parserReponseOsrm(corps, departDefaut)
 
-    internal fun parserOrs(corps: String, departDefaut: PointGps): ParcoursBoucle =
-        parserReponseOrs(corps, departDefaut)
+    internal fun parserOrs(corps: String): ParcoursBoucle =
+        parserReponseOrs(corps)
 
     private suspend fun boucleAjustee(
         depart: PointGps,

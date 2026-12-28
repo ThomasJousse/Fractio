@@ -246,4 +246,55 @@ class NettoyageInstructionsGpsTest {
         assertEquals("Avenue de l'Est", apresVirage[1].nomRue)
         assertTrue(apresVirage.none { it.direction == DirectionVirage.LEGER_DROITE })
     }
+
+    @Test
+    fun `empeche l'absorption inter-ronds-points lorsque deux ronds-points sont distants de moins de 60 m`() {
+        val finTrace = GeometrieGps.deplacer(depart, 300.0, 0.0)
+        val trace = listOf(depart, GeometrieGps.deplacer(depart, 150.0, 0.0), finTrace)
+
+        // Deux ronds-points espacés de 35 m (fin RP1 = 140 m, entrée RP2 = 175 m) :
+        // une annonce d'approche du second rond-point à 165 m ne doit pas être rattachée au premier.
+        val brutes = listOf(
+            InstructionBruteGps(InstructionGps(DirectionVirage.DEPART, "", depart, 0.0)),
+            InstructionBruteGps(
+                InstructionGps(DirectionVirage.ROND_POINT, "", depart, 100.0, sortieRondPoint = 2),
+                distanceSortieMetres = 140.0,
+            ),
+            InstructionBruteGps(InstructionGps(DirectionVirage.LEGER_DROITE, "Approche RP2", depart, 165.0)),
+            InstructionBruteGps(
+                InstructionGps(DirectionVirage.ROND_POINT, "", depart, 175.0, sortieRondPoint = 1),
+                distanceSortieMetres = 215.0,
+            ),
+            InstructionBruteGps(InstructionGps(DirectionVirage.LEGER_GAUCHE, "Anneau RP2", depart, 195.0)),
+            InstructionBruteGps(InstructionGps(DirectionVirage.LEGER_DROITE, "Boulevard Final", depart, 225.0)),
+            InstructionBruteGps(InstructionGps(DirectionVirage.ARRIVEE, "", finTrace, 300.0)),
+        )
+
+        val nettoyees = NettoyageInstructionsGps.nettoyer(brutes, trace)
+        val rondsPoints = nettoyees.filter { it.direction == DirectionVirage.ROND_POINT }
+        assertEquals(2, rondsPoints.size)
+        assertEquals("", rondsPoints[0].nomRue)
+        assertEquals("Boulevard Final", rondsPoints[1].nomRue)
+        assertEquals(
+            listOf(DirectionVirage.DEPART, DirectionVirage.ROND_POINT, DirectionVirage.ROND_POINT, DirectionVirage.ARRIVEE),
+            nettoyees.map { it.direction },
+        )
+
+        // Deux mini-ronds-points espacés de 20 m (100 m et 120 m) : une sortie à 125 m
+        // (dans la marge +30 m du premier) doit bien être rattachée au second rond-point.
+        val brutesMini = listOf(
+            InstructionBruteGps(InstructionGps(DirectionVirage.DEPART, "", depart, 0.0)),
+            InstructionBruteGps(InstructionGps(DirectionVirage.ROND_POINT, "", depart, 100.0, sortieRondPoint = 1)),
+            InstructionBruteGps(InstructionGps(DirectionVirage.LEGER_DROITE, "Déport RP2", depart, 115.0)),
+            InstructionBruteGps(InstructionGps(DirectionVirage.ROND_POINT, "", depart, 120.0, sortieRondPoint = 2)),
+            InstructionBruteGps(InstructionGps(DirectionVirage.LEGER_DROITE, "Avenue Finale", depart, 125.0)),
+            InstructionBruteGps(InstructionGps(DirectionVirage.ARRIVEE, "", finTrace, 300.0)),
+        )
+
+        val nettoyeesMini = NettoyageInstructionsGps.nettoyer(brutesMini, trace)
+        val rpsMini = nettoyeesMini.filter { it.direction == DirectionVirage.ROND_POINT }
+        assertEquals(2, rpsMini.size)
+        assertEquals("", rpsMini[0].nomRue)
+        assertEquals("Avenue Finale", rpsMini[1].nomRue)
+    }
 }
