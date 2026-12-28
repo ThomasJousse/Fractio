@@ -34,7 +34,7 @@
 -keep class fr.fractio.core.EtatStatsSortie { *; }
 -keep class fr.fractio.core.EtatCalibration { *; }
 
--keep,includedescriptorclasses class fr.fractio.sortie.SortieService$Reprise** { *; }
+-keep,includedescriptorclasses class fr.fractio.sortie.RepriseSortie** { *; }
 
 # osmdroid (carte OpenStreetMap)
 -dontwarn org.osmdroid.**

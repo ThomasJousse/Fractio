@@ -86,6 +86,13 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// Évite une collision d'écriture simultanée sur les schémas Room exportés quand Debug et Release tournent ensemble.
+tasks.configureEach {
+    if (name == "kspReleaseKotlin") {
+        mustRunAfter("kspDebugKotlin")
+    }
+}
+
 dependencies {
     implementation(project(":core"))
 
