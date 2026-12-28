@@ -255,6 +255,17 @@ class Reglages internal constructor(
         get() = prefs.getInt(CLE_INDEX_CAP, 0)
         set(v) = prefs.edit { putInt(CLE_INDEX_CAP, v) }
 
+    // ─── Santé Connect (réglage strictement local à l'appareil) ──────────────
+
+    private val _syncSanteConnectActive = MutableStateFlow(prefs.getBoolean(CLE_SYNC_SANTE_CONNECT, false))
+    /** Vrai si les sorties terminées sont envoyées automatiquement vers Santé Connect (non inclus dans les sauvegardes JSON). */
+    val syncSanteConnectActive: StateFlow<Boolean> = _syncSanteConnectActive
+
+    fun changerSyncSanteConnectActive(actif: Boolean) {
+        _syncSanteConnectActive.value = actif
+        prefs.edit { putBoolean(CLE_SYNC_SANTE_CONNECT, actif) }
+    }
+
     companion object {
         private const val TAG = "FractioReglages"
         const val VOLUME_MIN = 0.2f
@@ -271,5 +282,6 @@ class Reglages internal constructor(
         private const val CLE_DOMICILE = "gps_domicile"
         private const val CLE_ORS = "gps_cle_ors"
         private const val CLE_INDEX_CAP = "gps_index_cap"
+        private const val CLE_SYNC_SANTE_CONNECT = "sante_connect_sync_active"
     }
 }

@@ -1,10 +1,10 @@
 # Roadmap
 
 ## Lot 1 — Poser le socle Santé Connect et l'écran d'explication des autorisations
-- [ ] Ajouter la dépendance stable `androidx.health.connect:connect-client:1.1.0` dans `app/build.gradle.kts`
-- [ ] Déclarer les permissions d'écriture (`WRITE_EXERCISE`, `WRITE_DISTANCE`), la visibilité du paquet Santé Connect (`<queries>`) et les intents d'explication Android ≤ 13 et Android 14+ dans `AndroidManifest.xml`
-- [ ] Créer une petite activité dédiée (`ActiviteConfidentialiteSanteConnect.kt`) affichant l'explication demandée par Santé Connect sans perturber `MainActivity`
-- [ ] Ajouter le réglage local persisté `syncSanteConnectActive` (`StateFlow<Boolean>`, `false` par défaut, non inclus dans les sauvegardes JSON) dans `Reglages.kt`
+- [x] Ajouter la dépendance stable `androidx.health.connect:connect-client:1.1.0` dans `app/build.gradle.kts`
+- [x] Déclarer les permissions d'écriture (`WRITE_EXERCISE`, `WRITE_DISTANCE`), la visibilité du paquet Santé Connect (`<queries>`) et les intents d'explication Android ≤ 13 et Android 14+ dans `AndroidManifest.xml`
+- [x] Créer une petite activité dédiée (`ActiviteConfidentialiteSanteConnect.kt`) affichant l'explication demandée par Santé Connect sans perturber `MainActivity`
+- [x] Ajouter le réglage local persisté `syncSanteConnectActive` (`StateFlow<Boolean>`, `false` par défaut, non inclus dans les sauvegardes JSON) dans `Reglages.kt`
 
 ## Lot 2 — Créer la synchronisation Santé Connect fiable et testée
 - [ ] Créer `SyncSanteConnect.kt` en séparant la conversion pure d'une `Sortie` et la passerelle injectable vers `HealthConnectClient`

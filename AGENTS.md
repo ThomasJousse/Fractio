@@ -1,10 +1,10 @@
 # AGENTS.md — Fractio
 
 ## Stack
-- **Langage & build :** Kotlin 2.1.0, Gradle 8.14.3, AGP 8.7.3, KSP, JDK 17 (minSdk 29 / targetSdk 35).
+- **Langage & build :** Kotlin 2.1.0, Gradle 8.14.3, AGP 8.9.1, KSP, JDK 17 (compileSdk 36 / minSdk 29 / targetSdk 35).
 - **Modules :**
   - `:core` — moteur métier pur Kotlin (séances, mise à plat, GPS, guidage, stats, sauvegarde JSON avec `kotlinx.serialization`), sans dépendance Android.
-  - `:app` — application Android Jetpack Compose (Material 3), Room 2.6.1, osmdroid 6.1.20, Foreground Service audio/GPS (`SortieService`).
+  - `:app` — application Android Jetpack Compose (Material 3), Room 2.6.1, osmdroid 6.1.20, Health Connect 1.1.0, Foreground Service audio/GPS (`SortieService`).
 - **Tests :** JUnit 4 (`:core`), Robolectric 4.14.1 + Compose UI Test (`:app`).
 
 ## Commandes vérifiées

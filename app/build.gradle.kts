@@ -14,7 +14,7 @@ val cheminCle: String? = System.getenv("FRACTIO_KEYSTORE_PATH")?.takeIf { it.isN
 
 android {
     namespace = "fr.fractio"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "fr.fractio"
@@ -115,6 +115,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.6.1")
     ksp("androidx.room:room-compiler:2.6.1")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    implementation("androidx.health.connect:connect-client:1.1.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
