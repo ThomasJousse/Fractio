@@ -1,29 +1,21 @@
 package fr.fractio.sortie
 
-import android.app.Notification
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
-import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import fr.fractio.appli
-import fr.fractio.core.AccumulateurCalibration
-import fr.fractio.core.AccumulateurStatsSortie
-import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
 import fr.fractio.core.GuidageGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.Programme
-import fr.fractio.core.Sauvegarde
 import fr.fractio.core.Seance
 import fr.fractio.core.miseAPlat
-import fr.fractio.gps.CapteurGps
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,12 +41,12 @@ class SortieService : Service() {
     private var enDemarrage = false
     private var arretDemande = false
     private var lecteur: LecteurAudio? = null
-    private var verrou: PowerManager.WakeLock? = null
     private var reveil: CompletableDeferred<Unit>? = null
     private lateinit var detecteur: DetecteurAppel
     private lateinit var notifications: NotificationsSortie
     private lateinit var gpsControleur: SortieGpsControleur
     private lateinit var powerManager: PowerManager
+    private lateinit var verrou: VerrouReveilSortie
     private val recepteurEcran = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             reveil?.complete(Unit)
@@ -67,6 +59,7 @@ class SortieService : Service() {
         super.onCreate()
         instance = this
         powerManager = getSystemService(PowerManager::class.java)
+        verrou = VerrouReveilSortie(powerManager)
         detecteur = DetecteurAppel(this).also {
             it.demarrer { reveil?.complete(Unit) }
         }
@@ -96,7 +89,7 @@ class SortieService : Service() {
                 val id = intent.getStringExtra(EXTRA_SEANCE)
                 val parcours = parcoursEnAttente.also { parcoursEnAttente = null }
                 notifications.reinitialiser()
-                if (!passerAuPremierPlan(notifications.creer("Préparation…", null, null), avecGps = parcours != null)) {
+                if (!passerAuPremierPlanSortie(notifications.creer("Préparation…", null, null), avecGps = parcours != null)) {
                     return START_NOT_STICKY
                 }
                 if (id != null) {
@@ -126,26 +119,6 @@ class SortieService : Service() {
         return START_STICKY
     }
 
-    private fun passerAuPremierPlan(n: Notification, avecGps: Boolean): Boolean {
-        val typeService = if (avecGps && CapteurGps.autorisationAccordee(this)) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        } else {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        }
-        return try {
-            ServiceCompat.startForeground(this, NotificationsSortie.ID_NOTIF, n, typeService)
-            true
-        } catch (_: Exception) {
-            try {
-                ServiceCompat.startForeground(this, NotificationsSortie.ID_NOTIF, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-                true
-            } catch (_: Exception) {
-                stopSelf()
-                false
-            }
-        }
-    }
-
     private fun demarrer(seanceId: String, parcours: ParcoursBoucle?, idSession: Long) {
         enDemarrage = true
         arretDemande = false
@@ -170,24 +143,13 @@ class SortieService : Service() {
     }
 
     private fun reprendre(): Boolean {
-        val texte = appli.reglages.sortieEnCours ?: return false
-        val reprise = try {
-            Sauvegarde.jsonCompact.decodeFromString(RepriseSortie.serializer(), texte)
-        } catch (_: Exception) {
-            appli.reglages.sortieEnCours = null
-            return false
-        }
-        val programme = Programme(reprise.seance.miseAPlat())
-        val ecoule = SystemClock.elapsedRealtime() - reprise.departElapsedMs
-        if (ecoule < 0 || ecoule > programme.finMs + 60_000) {
-            appli.reglages.sortieEnCours = null
-            return false
-        }
-        if (!passerAuPremierPlan(notifications.creer("Reprise…", null, null), avecGps = reprise.parcours != null)) return false
+        val validee = lireRepriseSortie(appli.reglages) ?: return false
+        val reprise = validee.reprise
+        if (!passerAuPremierPlanSortie(notifications.creer("Reprise…", null, null), avecGps = reprise.parcours != null)) return false
         sessionId++
         val idSession = sessionId
-        if (ecoule >= programme.finMs) {
-            active = creerSortieActive(reprise, programme, guidage = null)
+        if (validee.ecouleMs >= validee.programme.finMs) {
+            active = creerSortieActive(reprise, validee.programme, guidage = null)
             terminer(terminee = true)
             return true
         }
@@ -212,7 +174,7 @@ class SortieService : Service() {
         sauvegarder: Boolean,
         idSession: Long,
     ) {
-        prendreVerrou(seance)
+        verrou.prendre(seance)
         lecteur?.liberer()
         // La voix démarre avant le chrono : « Départ dans 10 secondes » part à l'heure.
         val audio = LecteurAudio(this@SortieService) { appli.reglages.volume.value }
@@ -232,23 +194,6 @@ class SortieService : Service() {
         enDemarrage = false
     }
 
-    private fun creerSortieActive(reprise: RepriseSortie, programme: Programme, guidage: GuidageGps?) = SortieActive(
-        seance = reprise.seance,
-        programme = programme,
-        departElapsedMs = reprise.departElapsedMs,
-        debutEpochMs = reprise.debutEpochMs,
-        guidage = guidage,
-        parcoursActif = reprise.parcours,
-        avecGuidageGps = reprise.parcours != null,
-        domicile = reprise.parcours?.depart,
-        calibration = AccumulateurCalibration(reprise.etatCalibration),
-        stats = AccumulateurStatsSortie(
-            programme = programme,
-            avecGuidageGps = reprise.parcours != null,
-            etatInitial = reprise.etatStats,
-        ),
-    )
-
     private fun lancer(reprise: RepriseSortie, depuisDebut: Boolean) {
         val programme = Programme(reprise.seance.miseAPlat())
         val guidage = reprise.parcours?.let { GuidageGps(it) }
@@ -261,31 +206,12 @@ class SortieService : Service() {
                 detecteur = detecteur,
                 powerManager = powerManager,
                 lecteur = { lecteur },
-                publier = ::publier,
+                publier = { act, etat, enAppel -> publierVueSortie(act, etat, enAppel, notifications) },
                 enregistrerReveil = { reveil = it },
                 onTerminee = { terminer(terminee = true) },
             )
         }
         if (guidage != null) gpsControleur.demarrer(a, guidage)
-    }
-
-    private fun publier(a: SortieActive, etat: Programme.Etat, enAppel: Boolean) {
-        val suivante = when (etat) {
-            is Programme.Etat.CompteARebours -> a.programme.etapes.firstOrNull()
-            is Programme.Etat.EnCours -> a.programme.etapes.getOrNull(etat.etape.index + 1)
-            is Programme.Etat.Terminee -> null
-        }
-        SortieEnDirect.publier(
-            SortieEnDirect.Vue.EnCours(
-                nomSeance = a.seance.nom,
-                etat = etat,
-                suivante = suivante,
-                nombreEtapes = a.programme.etapes.size,
-                enAppel = enAppel,
-                guidage = a.guidage?.etatCourant(distanceParcourueMetres = a.stats.distanceParcourueMetres),
-            ),
-        )
-        notifications.mettreAJour(a, etat)
     }
 
     /** Fin normale ou arrêt volontaire : on note la sortie au journal et on calibre les vitesses. */
@@ -295,25 +221,12 @@ class SortieService : Service() {
         boucle?.cancel()
         gpsControleur.arreter()
         val idSession = sessionId
-        if (a.avecGuidageGps) appli.reglages.calibrerVitesses(a.calibration.vitessesObservees())
-        val bilan = construireBilanSortie(a, terminee)
-        appli.reglages.sortieEnCours = null
-        if (terminee) {
-            appli.reglages.reinitialiserDecoche(bilan.seanceOriginaleId)
-            if (a.seance.id != bilan.seanceOriginaleId) appli.reglages.reinitialiserDecoche(a.seance.id)
-        }
         val audioFin = lecteur
         if (!terminee) audioFin?.couper()
         jobFin = scope.launch {
             withContext(NonCancellable) {
-                val enregistree = try {
-                    appli.depot.ajouterSortie(bilan.sortie)
-                    true
-                } catch (e: Exception) {
-                    Log.e("FractioSortie", "Échec de l'enregistrement de la sortie", e)
-                    false
-                }
-                SortieEnDirect.publier(if (enregistree) bilan.vueFinie else bilan.vueFinie.copy(sortieId = null))
+                val vueFinie = finaliserBilanSortie(a, terminee, appli.reglages, appli.depot)
+                SortieEnDirect.publier(vueFinie)
                 if (terminee && idSession == sessionId) audioFin?.attendreSilence(10_000)
             }
             if (idSession == sessionId) arreterService()
@@ -323,23 +236,10 @@ class SortieService : Service() {
     private fun arreterService() {
         lecteur?.liberer()
         lecteur = null
-        relacherVerrou()
+        verrou.relacher()
         if (SortieEnDirect.vue.value !is SortieEnDirect.Vue.Finie) SortieEnDirect.publier(SortieEnDirect.Vue.Aucune)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
-    }
-
-    private fun prendreVerrou(seance: Seance) {
-        relacherVerrou()
-        verrou = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Fractio:sortie").apply {
-            setReferenceCounted(false)
-            acquire((COMPTE_A_REBOURS_SECONDES + seance.dureeTotaleSecondes) * 1000L + 30 * 60_000L)
-        }
-    }
-
-    private fun relacherVerrou() {
-        verrou?.let { if (it.isHeld) it.release() }
-        verrou = null
     }
 
     override fun onDestroy() {
@@ -354,7 +254,7 @@ class SortieService : Service() {
         gpsControleur.arreter()
         lecteur?.liberer()
         lecteur = null
-        relacherVerrou()
+        verrou.relacher()
         scope.cancel()
         if (SortieEnDirect.active && active != null) SortieEnDirect.publier(SortieEnDirect.Vue.Aucune)
         super.onDestroy()

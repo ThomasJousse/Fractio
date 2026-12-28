@@ -74,7 +74,7 @@ object AnalyseurProgression {
             else -> null
         }
         val gainVitessePourcent = calculerGainVitesse(plageActuelleGps, plagePrecedenteGps, toutesGps, vitesses)
-        val niveau = estimerNiveau(
+        val niveau = EvaluateurProgression.estimerNiveau(
             nbTerminees = terminees.size,
             tauxReussite = tauxReussite,
             dureeMax = dureeMax,
@@ -85,7 +85,7 @@ object AnalyseurProgression {
             joursDepuis = joursDepuis,
         )
 
-        val (tendance, coeff, etiquette, raison) = evaluerTendanceCharge(
+        val evaluation = EvaluateurProgression.evaluerTendanceCharge(
             triees = triees,
             debutPlageActuelle = debutPlageActuelle,
             nbTerminees = terminees.size,
@@ -100,8 +100,8 @@ object AnalyseurProgression {
 
         return ProfilProgression(
             niveauEstime = niveau,
-            tendance = tendance,
-            coefficientCharge = coeff,
+            tendance = evaluation.tendance,
+            coefficientCharge = evaluation.coefficient,
             sorties10Jours = sorties10j,
             minutes10Jours = minutes10j,
             km10Jours = km10j,
@@ -110,8 +110,8 @@ object AnalyseurProgression {
             vitesseMoyenneKmh = vitesseMoyenneRecente?.let { (it * 10.0).roundToInt() / 10.0 },
             gainVitessePourcent = gainVitessePourcent,
             joursDepuisDerniere = joursDepuis,
-            raison = raison,
-            etiquetteCharge = etiquette,
+            raison = evaluation.raison,
+            etiquetteCharge = evaluation.etiquette,
         )
     }
 
@@ -165,136 +165,6 @@ object AnalyseurProgression {
         }
     }
 
-    private fun estimerNiveau(
-        nbTerminees: Int,
-        tauxReussite: Double,
-        dureeMax: Int,
-        minutes10j: Int,
-        sorties10j: Int,
-        vitesseFooting: Double,
-        vitesseMoyenneRecente: Double?,
-        joursDepuis: Int,
-    ): Niveau {
-        var niveau = when {
-            nbTerminees >= 10 && tauxReussite >= 0.80 &&
-                (dureeMax >= 45 * 60 || minutes10j >= 210) &&
-                (sorties10j >= 5 || vitesseFooting >= 10.5 || (vitesseMoyenneRecente ?: 0.0) >= 10.2) ->
-                Niveau.CONFIRME
-            nbTerminees >= 5 && tauxReussite >= 0.75 &&
-                (dureeMax >= 32 * 60 || minutes10j >= 135 || (sorties10j >= 5 && dureeMax >= 25 * 60) || vitesseFooting >= 9.2) ->
-                Niveau.INTERMEDIAIRE
-            nbTerminees >= 3 && (dureeMax >= 22 * 60 || minutes10j >= 80 || vitesseFooting >= 8.4) ->
-                Niveau.DEBUTANT
-            else -> Niveau.TRES_DEBUTANT
-        }
-        if (joursDepuis >= 2 * FENETRE_JOURS && niveau.ordinal > 0) {
-            niveau = Niveau.entries[niveau.ordinal - 1]
-        }
-        return niveau
-    }
-
-    private fun evaluerTendanceCharge(
-        triees: List<Sortie>,
-        debutPlageActuelle: Long,
-        nbTerminees: Int,
-        echantillonReussiteTaille: Int,
-        tauxReussite: Double,
-        sorties10j: Int,
-        minutes10j: Int,
-        gainVitessePourcent: Int?,
-        joursDepuis: Int,
-        niveau: Niveau,
-    ): Quad<TendanceCharge, Double, String?, String> {
-        val grosElan = nbTerminees >= 3 && tauxReussite >= 0.85 &&
-            (sorties10j >= 6 || ((gainVitessePourcent ?: 0) >= 10 && sorties10j >= 4) || minutes10j >= 200)
-        val elanModere = nbTerminees >= 3 && tauxReussite >= 0.80 &&
-            (sorties10j >= 5 || ((gainVitessePourcent ?: 0) >= 6 && sorties10j >= 3))
-        val repriseNecessaire = joursDepuis >= FENETRE_JOURS ||
-            (echantillonReussiteTaille >= 3 && tauxReussite < 0.65)
-        val derniere = triees.firstOrNull()
-        val rpeDerniere = RessentiSortie.normaliserRpe(derniere?.ressenti)
-        val derniereDansFenetre = derniere != null && derniere.debutEpochMs >= debutPlageActuelle
-        val derniereDifficile = derniereDansFenetre && RessentiSortie.estDifficile(rpeDerniere)
-        val derniereTresDure = derniereDansFenetre && RessentiSortie.estTresDur(rpeDerniere)
-        val nbDifficilesRecentes = triees.take(3).count {
-            it.debutEpochMs >= debutPlageActuelle && RessentiSortie.estDifficile(it.ressenti)
-        }
-        val surchargeRpe = derniereTresDure || nbDifficilesRecentes >= 2
-
-        return when {
-            nbTerminees < 3 && !repriseNecessaire -> Quad(
-                TendanceCharge.DEMARRAGE,
-                1.0,
-                null,
-                "$nbTerminees sortie(s) terminée(s) : continue sur cette lancée, Fractio ajustera la charge dès la 3e sortie.",
-            )
-            repriseNecessaire -> Quad(
-                TendanceCharge.REPRISE_DOUCE,
-                0.85,
-                "−15 %",
-                if (joursDepuis >= FENETRE_JOURS) {
-                    "Aucune sortie sur les 10 derniers jours (dernière il y a $joursDepuis jours) : séances allégées de 15 % pour relancer en douceur."
-                } else {
-                    "Plusieurs sorties arrêtées récemment (${(tauxReussite * 100).roundToInt()} % terminées) : charge allégée pour retrouver de l'aisance."
-                },
-            )
-            surchargeRpe -> Quad(
-                TendanceCharge.REPRISE_DOUCE,
-                0.85,
-                "−15 %",
-                if (derniereTresDure) {
-                    "Dernière sortie très dure (RPE 5/5) : charge allégée de 15 % pour bien récupérer."
-                } else {
-                    "Plusieurs sorties difficiles récemment ($nbDifficilesRecentes des 3 dernières, RPE ≥ 4/5) : charge allégée de 15 % pour éviter la fatigue."
-                },
-            )
-            derniereDifficile -> Quad(
-                TendanceCharge.STABLE,
-                1.0,
-                null,
-                "Dernière sortie ressentie difficile (RPE ${rpeDerniere}/5) : charge maintenue sans augmentation pour récupérer.",
-            )
-            grosElan -> Quad(
-                TendanceCharge.MONTEE,
-                1.25,
-                "+25 %",
-                construireRaisonMontee(sorties10j, minutes10j, gainVitessePourcent, niveau, "+25 %"),
-            )
-            elanModere -> Quad(
-                TendanceCharge.MONTEE,
-                1.15,
-                "+15 %",
-                construireRaisonMontee(sorties10j, minutes10j, gainVitessePourcent, niveau, "+15 %"),
-            )
-            else -> Quad(
-                TendanceCharge.STABLE,
-                1.0,
-                null,
-                "Rythme régulier ($sorties10j sortie${if (sorties10j > 1) "s" else ""}, $minutes10j min sur 10 j) : progression calibrée sur le niveau ${niveau.libelle}.",
-            )
-        }
-    }
-
-    private fun construireRaisonMontee(
-        sorties10j: Int,
-        minutes10j: Int,
-        gainVitessePourcent: Int?,
-        niveau: Niveau,
-        bonus: String,
-    ): String = buildString {
-        val morceaux = mutableListOf<String>()
-        when {
-            sorties10j >= 5 -> morceaux += "$sorties10j sorties / 10 j"
-            minutes10j >= 200 -> morceaux += "$minutes10j min / 10 j"
-        }
-        if (gainVitessePourcent != null && gainVitessePourcent >= 5) morceaux += "+$gainVitessePourcent % de vitesse"
-        if (morceaux.isNotEmpty()) {
-            append(morceaux.joinToString(" et "))
-            append(" : ")
-        }
-        append("niveau ${niveau.libelle} et séances renforcées ($bonus).")
-    }
-
     private fun estValideGps(s: Sortie): Boolean = (s.distanceMetres ?: 0) >= 300 && s.dureeSecondes >= 180
 
     private fun vitesseMoyenneKmh(sorties: List<Sortie>): Double? {
@@ -302,6 +172,4 @@ object AnalyseurProgression {
         val t = sorties.sumOf { it.dureeSecondes }
         return if (t > 0 && d > 0) (d.toDouble() / t) * 3.6 else null
     }
-
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 }

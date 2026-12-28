@@ -244,6 +244,17 @@ class GpsAndroidTest {
         assertTrue(cfg.tileFileSystemCacheTrimBytes < cfg.tileFileSystemCacheMaxBytes)
     }
 
+    /** Attend qu'une condition asynchrone (Room + coroutines) devienne vraie (jusqu'à 5 s). */
+    private fun attendreCondition(maxMs: Long = 5_000L, condition: () -> Boolean) {
+        val limiteNs = System.nanoTime() + maxMs * 1_000_000L
+        while (System.nanoTime() < limiteNs) {
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+    }
+
     @Test
     fun `departBoucleViewModel charge la boucle et annule la requete precedente sur double appui`() {
         val seanceId = Catalogue.circuits.first().seance.id
@@ -276,31 +287,19 @@ class GpsAndroidTest {
             },
         )
 
-        repeat(20) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-            if (appels >= 1) return@repeat
-        }
+        attendreCondition { appels >= 1 }
         assertEquals(1, appels)
         assertNotNull(vm.etat.value.chargement)
 
         // Appui sur « Autre boucle » pendant que la 1re requête est en cours
         vm.calculerBoucle(nouveauCap = true)
-        repeat(20) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-            if (appels >= 2) return@repeat
-        }
+        attendreCondition { appels >= 2 && premiereAnnulee }
         assertTrue(premiereAnnulee)
         assertEquals(2, appels)
 
         premiereRequete.complete(boucle1)
         deuxiemeRequete.complete(boucle2)
-        repeat(20) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-            if (vm.etat.value.parcours != null) return@repeat
-        }
+        attendreCondition { vm.etat.value.parcours != null }
 
         assertEquals(boucle2, vm.etat.value.parcours)
         assertNull(vm.etat.value.chargement)
@@ -312,13 +311,7 @@ class GpsAndroidTest {
         val seanceId = Catalogue.circuits.first().seance.id
         val requetes = mutableListOf<RequeteBoucle>()
 
-        fun attendreRequetes(nb: Int) {
-            repeat(30) {
-                Thread.sleep(5)
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-                if (requetes.size >= nb) return
-            }
-        }
+        fun attendreRequetes(nb: Int) = attendreCondition { requetes.size >= nb }
 
         val vm = DepartBoucleViewModel(
             appli = appli,
@@ -398,11 +391,7 @@ class GpsAndroidTest {
             genererBoucle = { throw IOException("Pas de réseau") },
         )
 
-        repeat(30) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
-            if (vm.etat.value.erreur != null && vm.etat.value.bouclesFavorites.any { it.id == favorite.id }) return@repeat
-        }
+        attendreCondition { vm.etat.value.erreur != null && vm.etat.value.bouclesFavorites.any { it.id == favorite.id } }
         assertNotNull(vm.etat.value.erreur)
         assertNull(vm.etat.value.parcours)
 

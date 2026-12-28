@@ -2,6 +2,9 @@ package fr.fractio.sortie
 
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
+import fr.fractio.donnees.Depot
+import fr.fractio.donnees.Reglages
 import fr.fractio.core.AnalyseurProgression
 import fr.fractio.core.Annonces
 import fr.fractio.core.COMPTE_A_REBOURS_SECONDES
@@ -139,4 +142,51 @@ internal fun construireBilanSortie(a: SortieActive, terminee: Boolean): BilanSor
         sortieId = sortie.id,
     )
     return BilanSortie(sortie = sortie, vueFinie = vueFinie, seanceOriginaleId = seanceOriginaleId)
+}
+
+internal fun publierVueSortie(
+    a: SortieActive,
+    etat: Programme.Etat,
+    enAppel: Boolean,
+    notifications: NotificationsSortie,
+) {
+    val suivante = when (etat) {
+        is Programme.Etat.CompteARebours -> a.programme.etapes.firstOrNull()
+        is Programme.Etat.EnCours -> a.programme.etapes.getOrNull(etat.etape.index + 1)
+        is Programme.Etat.Terminee -> null
+    }
+    SortieEnDirect.publier(
+        SortieEnDirect.Vue.EnCours(
+            nomSeance = a.seance.nom,
+            etat = etat,
+            suivante = suivante,
+            nombreEtapes = a.programme.etapes.size,
+            enAppel = enAppel,
+            guidage = a.guidage?.etatCourant(distanceParcourueMetres = a.stats.distanceParcourueMetres),
+        ),
+    )
+    notifications.mettreAJour(a, etat)
+}
+
+internal suspend fun finaliserBilanSortie(
+    a: SortieActive,
+    terminee: Boolean,
+    reglages: Reglages,
+    depot: Depot,
+): SortieEnDirect.Vue.Finie {
+    if (a.avecGuidageGps) reglages.calibrerVitesses(a.calibration.vitessesObservees())
+    val bilan = construireBilanSortie(a, terminee)
+    reglages.sortieEnCours = null
+    if (terminee) {
+        reglages.reinitialiserDecoche(bilan.seanceOriginaleId)
+        if (a.seance.id != bilan.seanceOriginaleId) reglages.reinitialiserDecoche(a.seance.id)
+    }
+    val enregistree = try {
+        depot.ajouterSortie(bilan.sortie)
+        true
+    } catch (e: Exception) {
+        Log.e("FractioSortie", "Échec de l'enregistrement de la sortie", e)
+        false
+    }
+    return if (enregistree) bilan.vueFinie else bilan.vueFinie.copy(sortieId = null)
 }
