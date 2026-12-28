@@ -98,7 +98,7 @@ private fun GraphiqueBarresVolume(
     Canvas(
         Modifier
             .fillMaxWidth()
-            .height(104.dp)
+            .height(80.dp)
             .semantics { contentDescription = description }
             .pointerInput(plages.size) {
                 detectTapGestures { offset ->

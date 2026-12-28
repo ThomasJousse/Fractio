@@ -2,6 +2,7 @@ package fr.fractio.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +28,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import fr.fractio.core.FiltreJournal
@@ -90,14 +95,14 @@ internal fun CarteTendancesJournal(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             EnteteTendances(
                 tendances = tendances,
                 ouverte = ouverte,
                 onBasculer = { ouverte = !ouverte },
             )
             AnimatedVisibility(visible = ouverte) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SelecteurOngletTendance(onglet = onglet, onChoix = { onglet = it })
                     if (onglet == OngletTendance.VOLUME) {
                         VueVolume10Jours(tendances.plagesVolume)
@@ -153,15 +158,20 @@ private fun SelecteurOngletTendance(onglet: OngletTendance, onChoix: (OngletTend
 
 @Composable
 private fun PiluleTendance(texte: String, actif: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = if (actif) Washi.sumi else Color.Transparent,
-        contentColor = if (actif) Washi.papier else Washi.sumiDoux,
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (actif) Washi.sumi else Color.Transparent)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics { selected = actif }
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-            Text(texte, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.ExtraBold)
-        }
+        Text(
+            texte,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (actif) Washi.papier else Washi.sumiDoux,
+            fontWeight = FontWeight.ExtraBold,
+        )
     }
 }

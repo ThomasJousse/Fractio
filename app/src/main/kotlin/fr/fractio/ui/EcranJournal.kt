@@ -37,10 +37,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import fr.fractio.appli
 import fr.fractio.core.AnalyseurTendancesJournal
 import fr.fractio.core.BouclesFavorites
+import fr.fractio.core.CalculateurBilanGlobal
 import fr.fractio.core.Duree
 import fr.fractio.core.FiltreJournal
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.JournalFiltres
+import fr.fractio.core.PeriodeBilan
 import fr.fractio.core.Sortie
 import fr.fractio.gps.PartageGpx
 import fr.fractio.sante.ResultatSyncSanteConnect
@@ -65,10 +67,14 @@ fun EcranJournal(modifier: Modifier = Modifier) {
     var retoursSanteConnect by remember { mutableStateOf<Map<String, EtatRetourSanteConnect>>(emptyMap()) }
     var sortieOuverte by rememberSaveable { mutableStateOf<String?>(null) }
     var filtreActif by rememberSaveable { mutableStateOf(FiltreJournal.TOUTES) }
+    var periodeBilan by rememberSaveable { mutableStateOf(PeriodeBilan.TOUT) }
 
     val liste = journal
     val comptages = remember(liste) { liste?.let(JournalFiltres::compter).orEmpty() }
     val listeFiltree = remember(liste, filtreActif) { liste?.let { JournalFiltres.filtrer(it, filtreActif) } }
+    val bilanGlobal = remember(liste, periodeBilan) {
+        if (liste.isNullOrEmpty()) null else CalculateurBilanGlobal.calculer(liste, periodeBilan, System.currentTimeMillis())
+    }
     val tendances = remember(liste, profilVitesses) {
         if (liste.isNullOrEmpty()) null else AnalyseurTendancesJournal.calculer(liste, profilVitesses, System.currentTimeMillis())
     }
@@ -132,6 +138,16 @@ fun EcranJournal(modifier: Modifier = Modifier) {
                     }
                 }
                 else -> {
+                    bilanGlobal?.let { donneesBilan ->
+                        item(key = "bilan-global") {
+                            CarteBilanGlobal(
+                                bilan = donneesBilan,
+                                periodeActive = periodeBilan,
+                                onChoixPeriode = { periodeBilan = it },
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
                     tendances?.let { donneesTendances ->
                         item(key = "tendances") {
                             CarteTendancesJournal(
