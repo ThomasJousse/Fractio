@@ -1,5 +1,6 @@
 package fr.fractio.gps
 
+import android.util.Log
 import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
@@ -17,6 +18,8 @@ import kotlin.math.abs
  * 3. Repli automatique sur OSRM piéton OpenStreetMap (zéro clé).
  */
 object RouteurBoucle {
+
+    private const val TAG = "FractioRouteur"
 
     class Erreur(message: String) : Exception(message)
 
@@ -50,8 +53,8 @@ object RouteurBoucle {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Repli transparent vers Valhalla / OSRM gratuit
+            } catch (e: Exception) {
+                journaliserRepli("Génération de boucle", "OpenRouteService", "Valhalla", e)
             }
         }
 
@@ -63,8 +66,8 @@ object RouteurBoucle {
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            // Repli vers OSRM piéton
+        } catch (e: Exception) {
+            journaliserRepli("Génération de boucle", "Valhalla", "OSRM", e)
         }
 
         // 3. OSRM piéton (zéro clé)
@@ -76,7 +79,9 @@ object RouteurBoucle {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw Erreur("Impossible de calculer la boucle (vérifie ta connexion internet). ${e.message.orEmpty()}")
+            journaliserRepli("Génération de boucle", "OSRM", null, e)
+            val detail = if (e is Erreur && e.message.orEmpty().isNotBlank()) " ${e.message}" else ""
+            throw Erreur("Impossible de calculer la boucle (vérifie ta connexion internet).$detail")
         }
     }
 
@@ -100,7 +105,8 @@ object RouteurBoucle {
                 return@withContext itineraireOrs(waypoints, cleOrs)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                journaliserRepli("Recalcul du retour", "OpenRouteService", "Valhalla", e)
             }
         }
         ensureActive()
@@ -108,7 +114,8 @@ object RouteurBoucle {
             return@withContext itineraireValhalla(waypoints)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            journaliserRepli("Recalcul du retour", "Valhalla", "OSRM", e)
         }
         ensureActive()
         try {
@@ -116,8 +123,16 @@ object RouteurBoucle {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw Erreur("Recalcul impossible hors réseau : ${e.message}")
+            journaliserRepli("Recalcul du retour", "OSRM", null, e)
+            val detail = if (e is Erreur && e.message.orEmpty().isNotBlank()) " : ${e.message}" else "."
+            throw Erreur("Recalcul impossible hors réseau$detail")
         }
+    }
+
+    private fun journaliserRepli(operation: String, fournisseur: String, repli: String?, erreur: Exception) {
+        val detail = if (erreur is Erreur) erreur.message.orEmpty() else erreur::class.simpleName.orEmpty()
+        val suite = if (repli != null) ", repli vers $repli" else ""
+        Log.w(TAG, "$operation : échec $fournisseur ($detail)$suite")
     }
 
     internal fun parserValhalla(corps: String, departDefaut: PointGps): ParcoursBoucle =

@@ -1,5 +1,6 @@
 package fr.fractio.ui
 
+import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +57,7 @@ import fr.fractio.core.Duree
 import fr.fractio.core.Etape
 import fr.fractio.core.Seance
 import fr.fractio.core.miseAPlat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalTime
 
@@ -68,12 +72,14 @@ fun EcranSeances(
     val depot = context.appli.depot
     val seances by depot.seances.collectAsStateWithLifecycle(initialValue = null)
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
     var aSupprimer by remember { mutableStateOf<Seance?>(null) }
 
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = {
@@ -84,8 +90,15 @@ fun EcranSeances(
                             echauffement = listOf(Etape(dureeSecondes = 600, allure = Allure.FOOTING)),
                             retourAuCalme = listOf(Etape(dureeSecondes = 300, allure = Allure.MARCHE)),
                         )
-                        depot.enregistrer(nouvelle)
-                        onOuvrir(nouvelle.id)
+                        try {
+                            depot.enregistrer(nouvelle)
+                            onOuvrir(nouvelle.id)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG_SEANCES, "Échec de la création de séance", e)
+                            snackbar.showSnackbar("Impossible de créer la séance.")
+                        }
                     }
                 },
                 containerColor = Washi.sakura,
@@ -121,7 +134,20 @@ fun EcranSeances(
                         seance = seance,
                         onOuvrir = { onOuvrir(seance.id) },
                         onDemarrer = { onDemarrer(seance) },
-                        onDupliquer = { scope.launch { depot.dupliquer(seance.id) } },
+                        onDupliquer = {
+                            scope.launch {
+                                try {
+                                    if (depot.dupliquer(seance.id) == null) {
+                                        snackbar.showSnackbar("Séance introuvable, impossible de la dupliquer.")
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(TAG_SEANCES, "Échec de la duplication de séance", e)
+                                    snackbar.showSnackbar("Impossible de dupliquer cette séance.")
+                                }
+                            }
+                        },
                         onSupprimer = { aSupprimer = seance },
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
@@ -137,8 +163,17 @@ fun EcranSeances(
             text = { Text("La séance disparaît. Les sorties déjà notées au journal restent.") },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch { depot.supprimerSeance(s.id) }
                     aSupprimer = null
+                    scope.launch {
+                        try {
+                            depot.supprimerSeance(s.id)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG_SEANCES, "Échec de la suppression de séance", e)
+                            snackbar.showSnackbar("Impossible de supprimer cette séance.")
+                        }
+                    }
                 }) { Text("Supprimer") }
             },
             dismissButton = { TextButton(onClick = { aSupprimer = null }) { Text("Annuler") } },
@@ -238,6 +273,8 @@ private fun CarteSeance(
         }
     }
 }
+
+private const val TAG_SEANCES = "FractioSeances"
 
 private fun nomLibre(noms: List<String>): String {
     val pris = noms.map { it.trim().lowercase() }.toSet()

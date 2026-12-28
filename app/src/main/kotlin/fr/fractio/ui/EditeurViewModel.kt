@@ -1,5 +1,6 @@
 package fr.fractio.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import fr.fractio.FractioAppli
@@ -11,11 +12,15 @@ import fr.fractio.core.REPETITIONS_MAX
 import fr.fractio.core.REPETITIONS_MIN
 import fr.fractio.core.Seance
 import fr.fractio.core.TypePartie
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Tient la séance en cours d'édition ; chaque changement est enregistré tout seul. */
 class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : ViewModel() {
@@ -23,20 +28,34 @@ class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : View
     val seance: StateFlow<Seance?> = _seance
     private val _chargee = MutableStateFlow(false)
     val chargee: StateFlow<Boolean> = _chargee
+    private val _erreur = MutableStateFlow<String?>(null)
+    val erreur: StateFlow<String?> = _erreur
     private var enregistrement: Job? = null
-    private var modifiee = false
+    private val modifiee = AtomicBoolean(false)
 
     init {
         viewModelScope.launch {
-            _seance.value = appli.depot.seance(seanceId)
-            _chargee.value = true
+            try {
+                _seance.value = appli.depot.seance(seanceId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Échec du chargement de la séance", e)
+                _erreur.value = "Impossible de charger cette séance."
+            } finally {
+                _chargee.value = true
+            }
         }
+    }
+
+    fun effacerErreur() {
+        _erreur.value = null
     }
 
     private fun modifier(transformation: (Seance) -> Seance) {
         val s = _seance.value ?: return
         _seance.value = transformation(s)
-        modifiee = true
+        modifiee.set(true)
         enregistrement?.cancel()
         enregistrement = viewModelScope.launch {
             delay(400)
@@ -44,7 +63,7 @@ class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : View
         }
     }
 
-    private var dernierEnregistrement: Job? = null
+    private var dernierEnregistrement: Deferred<Boolean>? = null
 
     private fun propre(s: Seance) = if (s.nom.isBlank()) s.copy(nom = "Sans nom") else s.copy(nom = s.nom.trim())
 
@@ -52,16 +71,26 @@ class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : View
      * Enregistre la séance si elle a changé. Hors du ViewModel, pour aller au bout même si
      * l'écran se ferme, et à la suite du précédent enregistrement pour garder l'ordre.
      */
-    private fun enregistrer(): Job? {
+    private fun enregistrer(): Deferred<Boolean>? {
         enregistrement?.cancel()
         val s = _seance.value ?: return dernierEnregistrement
-        if (!modifiee) return dernierEnregistrement
-        modifiee = false
+        if (!modifiee.compareAndSet(true, false)) return dernierEnregistrement
         val precedent = dernierEnregistrement
         val copie = propre(s)
-        return appli.scopeAppli.launch {
+        return appli.scopeAppli.async {
             precedent?.join()
-            appli.depot.enregistrer(copie)
+            try {
+                appli.depot.enregistrer(copie)
+                _erreur.value = null
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Échec de l'enregistrement de la séance", e)
+                modifiee.set(true)
+                _erreur.value = "Impossible d'enregistrer la séance."
+                false
+            }
         }.also { dernierEnregistrement = it }
     }
 
@@ -70,19 +99,23 @@ class EditeurViewModel(private val appli: FractioAppli, seanceId: String) : View
         enregistrer()
     }
 
-    /** Enregistre tout de suite, puis lance [suite] avec la séance enregistrée. */
+    /** Enregistre tout de suite, puis lance [suite] avec la séance enregistrée si l'écriture réussit. */
     fun enregistrerPuis(suite: (Seance) -> Unit) {
         val s = _seance.value ?: return
-        modifiee = true
+        modifiee.set(true)
         val job = enregistrer()
         viewModelScope.launch {
-            job?.join()
-            suite(propre(s))
+            val ok = job?.await() ?: true
+            if (ok) suite(propre(s))
         }
     }
 
     override fun onCleared() {
         enregistrer()
+    }
+
+    private companion object {
+        const val TAG = "FractioEditeur"
     }
 
     fun renommer(nom: String) = modifier { it.copy(nom = nom.take(60)) }

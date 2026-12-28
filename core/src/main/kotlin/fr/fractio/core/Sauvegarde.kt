@@ -76,6 +76,7 @@ object Sauvegarde {
             throw IllegalArgumentException("Ce fichier n'est pas une sauvegarde Fractio lisible.", e)
         }
         require(fichier.format == FichierSauvegarde.FORMAT) { "Ce fichier n'est pas une sauvegarde Fractio." }
+        validerCoordonnees(fichier)
         return fichier
     }
 
@@ -117,6 +118,7 @@ object Sauvegarde {
             idsJournal += sortie.id
             clesJournal += cle
             sortiesAjoutees += sortie.copy(
+                stats = sortie.stats?.let(::nettoyerStats),
                 ressenti = RessentiSortie.normaliserRpe(sortie.ressenti),
                 note = RessentiSortie.normaliserNote(sortie.note),
             )
@@ -129,6 +131,7 @@ object Sauvegarde {
         for (boucle in importe.bouclesFavorites) {
             val cle = cleNom(boucle.nom) to boucle.parcours.distanceTotaleMetres
             if (boucle.id in idsBoucles || cle in clesBoucles || boucle.parcours.points.size < 2) continue
+            if (!estParcoursValide(boucle.parcours)) continue
             idsBoucles += boucle.id
             clesBoucles += cle
             bouclesAjoutees += boucle
@@ -142,11 +145,40 @@ object Sauvegarde {
             seancesCochees = cochees,
             seancesDecochees = decochees,
             profilVitesses = importe.profilVitesses,
-            domicile = importe.domicile,
+            domicile = importe.domicile?.takeIf(FiltreDeplacementGps::estPointValide),
             calibrationAuto = importe.calibrationAuto,
             bouclesFavoritesAjoutees = bouclesAjoutees,
         )
     }
+
+    private fun validerCoordonnees(fichier: FichierSauvegarde) {
+        val dom = fichier.domicile
+        require(dom == null || FiltreDeplacementGps.estPointValide(dom)) {
+            "Ce fichier contient des coordonnées de domicile invalides."
+        }
+        require(fichier.bouclesFavorites.all { estParcoursValide(it.parcours) }) {
+            "Ce fichier contient des coordonnées GPS invalides."
+        }
+        require(fichier.journal.all { sortie -> sortie.stats == null || estStatsValides(sortie.stats) }) {
+            "Ce fichier contient des coordonnées GPS invalides."
+        }
+    }
+
+    private fun estParcoursValide(parcours: ParcoursBoucle): Boolean =
+        FiltreDeplacementGps.estPointValide(parcours.depart) &&
+            parcours.points.all(FiltreDeplacementGps::estPointValide) &&
+            parcours.instructions.all { FiltreDeplacementGps.estPointValide(it.point) }
+
+    private fun estStatsValides(stats: StatsSortie): Boolean =
+        stats.trace.all(FiltreDeplacementGps::estPointValide) &&
+            stats.traceAllures.all { FiltreDeplacementGps.estPointValide(it.point) } &&
+            (stats.parcoursGuide == null || estParcoursValide(stats.parcoursGuide))
+
+    private fun nettoyerStats(stats: StatsSortie): StatsSortie = stats.copy(
+        trace = stats.trace.filter(FiltreDeplacementGps::estPointValide),
+        traceAllures = stats.traceAllures.filter { FiltreDeplacementGps.estPointValide(it.point) },
+        parcoursGuide = stats.parcoursGuide?.takeIf(::estParcoursValide),
+    )
 
     private fun cleNom(nom: String) = nom.trim().lowercase()
 }

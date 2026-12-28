@@ -142,6 +142,156 @@ class SauvegardeTest {
     }
 
     @Test
+    fun `coordonnees gps importees validees dans les bornes WGS84 finies`() {
+        val borneMin = PointGps(-90.0, -180.0)
+        val borneMax = PointGps(90.0, 180.0)
+        val parcoursValide = ParcoursBoucle(
+            depart = borneMin,
+            points = listOf(borneMin, borneMax),
+            instructions = listOf(InstructionGps(DirectionVirage.DEPART, "", borneMin, 0.0)),
+            distanceTotaleMetres = 1000,
+        )
+        val valide = FichierSauvegarde(
+            exporteLeEpochMs = 6L,
+            seances = emptyList(),
+            journal = listOf(
+                sortie.copy(
+                    id = "gps-ok",
+                    stats = StatsSortie(
+                        dureePrevueSecondes = 1320,
+                        etapesTerminees = 1,
+                        etapesTotales = 1,
+                        trace = listOf(borneMin, borneMax),
+                        traceAllures = listOf(PointTraceAllure(borneMin, Allure.FOOTING)),
+                        parcoursGuide = parcoursValide,
+                    ),
+                ),
+            ),
+            domicile = borneMax,
+            bouclesFavorites = listOf(BoucleFavorite(id = "bf-ok", nom = "Bornes", creeLeEpochMs = 6L, parcours = parcoursValide)),
+        )
+        assertEquals(valide, Sauvegarde.lire(Sauvegarde.ecrire(valide)))
+
+        val domicilesInvalides = listOf(
+            """{"lat":90.1,"lon":2.3}""",
+            """{"lat":-91.0,"lon":2.3}""",
+            """{"lat":48.8,"lon":180.1}""",
+            """{"lat":48.8,"lon":-181.0}""",
+            """{"lat":1e400,"lon":2.3}""",
+            """{"lat":NaN,"lon":2.3}""",
+            """{"lat":48.8,"lon":Infinity}""",
+        )
+        for (dom in domicilesInvalides) {
+            val json = """{"format":"fractio","version":1,"exporteLeEpochMs":1,"seances":[],"journal":[],"domicile":$dom}"""
+            assertFailsWith<IllegalArgumentException>("Doit rejeter domicile=$dom") {
+                Sauvegarde.lire(json)
+            }
+        }
+
+        val badPoint = PointGps(Double.NaN, 2.35)
+        val parcoursDepartInvalide = parcoursValide.copy(depart = PointGps(95.0, 2.35))
+        val parcoursPointInvalide = parcoursValide.copy(points = listOf(borneMin, badPoint))
+        val parcoursInstrInvalide = parcoursValide.copy(
+            instructions = listOf(InstructionGps(DirectionVirage.DROITE, "Rue", PointGps(48.8, 190.0), 10.0)),
+        )
+        val bouclesInvalides = listOf(
+            BoucleFavorite("b1", "Bad1", 1L, parcoursDepartInvalide),
+            BoucleFavorite("b2", "Bad2", 1L, parcoursPointInvalide),
+            BoucleFavorite("b3", "Bad3", 1L, parcoursInstrInvalide),
+        )
+        for (boucleBad in bouclesInvalides) {
+            val r = Sauvegarde.fusionner(
+                emptyList(),
+                emptyList(),
+                FichierSauvegarde(exporteLeEpochMs = 7L, seances = emptyList(), journal = emptyList(), bouclesFavorites = listOf(boucleBad)),
+            )
+            assertTrue(r.bouclesFavoritesAjoutees.isEmpty())
+        }
+        val fusionDirecte = Sauvegarde.fusionner(
+            emptyList(),
+            emptyList(),
+            FichierSauvegarde(
+                exporteLeEpochMs = 7L,
+                seances = emptyList(),
+                journal = listOf(
+                    sortie.copy(
+                        id = "s-filtre",
+                        stats = StatsSortie(
+                            dureePrevueSecondes = 100,
+                            etapesTerminees = 1,
+                            etapesTotales = 1,
+                            trace = listOf(borneMin, PointGps(95.0, 0.0)),
+                            traceAllures = listOf(
+                                PointTraceAllure(borneMax, Allure.FOOTING),
+                                PointTraceAllure(PointGps(Double.POSITIVE_INFINITY, 0.0), Allure.VITE),
+                            ),
+                            parcoursGuide = parcoursInstrInvalide,
+                        ),
+                    ),
+                ),
+                domicile = PointGps(48.8, 181.0),
+                bouclesFavorites = listOf(BoucleFavorite("b-bad", "Invalide", 1L, parcoursDepartInvalide)),
+            ),
+        )
+        assertEquals(null, fusionDirecte.domicile)
+        assertTrue(fusionDirecte.bouclesFavoritesAjoutees.isEmpty())
+        val statsFiltrees = fusionDirecte.sortiesAjoutees.single().stats!!
+        assertEquals(listOf(borneMin), statsFiltrees.trace)
+        assertEquals(listOf(PointTraceAllure(borneMax, Allure.FOOTING)), statsFiltrees.traceAllures)
+        assertEquals(null, statsFiltrees.parcoursGuide)
+
+        // Et côté JSON, les coordonnées hors bornes finies sont refusées dès lire().
+        val jsonTraceInvalide = Sauvegarde.ecrire(
+            FichierSauvegarde(
+                exporteLeEpochMs = 8L,
+                seances = emptyList(),
+                journal = listOf(
+                    sortie.copy(
+                        id = "s-json-bad",
+                        stats = StatsSortie(100, 1, 1, trace = listOf(PointGps(91.0, 2.3))),
+                    ),
+                ),
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> { Sauvegarde.lire(jsonTraceInvalide) }
+        val jsonBoucleInvalide = Sauvegarde.ecrire(
+            FichierSauvegarde(
+                exporteLeEpochMs = 9L,
+                seances = emptyList(),
+                journal = emptyList(),
+                bouclesFavorites = listOf(BoucleFavorite("b-json-bad", "Bad", 1L, parcoursInstrInvalide)),
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> { Sauvegarde.lire(jsonBoucleInvalide) }
+        val jsonTraceAllureInvalide = Sauvegarde.ecrire(
+            FichierSauvegarde(
+                exporteLeEpochMs = 10L,
+                seances = emptyList(),
+                journal = listOf(
+                    sortie.copy(
+                        id = "s-json-bad-allure",
+                        stats = StatsSortie(100, 1, 1, traceAllures = listOf(PointTraceAllure(PointGps(48.8, -200.0), Allure.VITE))),
+                    ),
+                ),
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> { Sauvegarde.lire(jsonTraceAllureInvalide) }
+        val jsonGuideInvalide = Sauvegarde.ecrire(
+            FichierSauvegarde(
+                exporteLeEpochMs = 11L,
+                seances = emptyList(),
+                journal = listOf(
+                    sortie.copy(
+                        id = "s-json-bad-guide",
+                        stats = StatsSortie(100, 1, 1, parcoursGuide = parcoursDepartInvalide),
+                    ),
+                ),
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> { Sauvegarde.lire(jsonGuideInvalide) }
+    }
+
+    @Test
     fun `sons wav valides`() {
         for (a in Allure.entries) {
             val wav = Sons.wavAllure(a)

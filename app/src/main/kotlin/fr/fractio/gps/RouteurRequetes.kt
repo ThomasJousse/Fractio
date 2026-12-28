@@ -6,9 +6,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+
+internal const val TAILLE_MAX_REPONSE_ROUTAGE_OCTETS = 4 * 1024 * 1024
 
 internal fun itineraireValhalla(waypoints: List<PointGps>): ParcoursBoucle {
     val corps = buildJsonObject {
@@ -120,9 +124,7 @@ private fun requeteGet(url: String): String {
         setRequestProperty("Accept", "application/json")
     }
     return try {
-        val code = conn.responseCode
-        if (code != 200) throw RouteurBoucle.Erreur("HTTP $code")
-        conn.inputStream.bufferedReader().use { it.readText() }
+        lireReponseHttp(conn)
     } finally {
         conn.disconnect()
     }
@@ -141,10 +143,37 @@ private fun requetePost(url: String, corpsJson: String, cleApi: String = ""): St
     }
     return try {
         conn.outputStream.use { it.write(corpsJson.toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        if (code != 200) throw RouteurBoucle.Erreur("HTTP $code")
-        conn.inputStream.bufferedReader().use { it.readText() }
+        lireReponseHttp(conn)
     } finally {
         conn.disconnect()
     }
+}
+
+private fun lireReponseHttp(conn: HttpURLConnection): String {
+    val code = conn.responseCode
+    if (code != 200) throw RouteurBoucle.Erreur("HTTP $code")
+    val longueur = conn.contentLengthLong
+    if (longueur > TAILLE_MAX_REPONSE_ROUTAGE_OCTETS) {
+        throw RouteurBoucle.Erreur("Réponse du service d'itinéraire trop volumineuse.")
+    }
+    return conn.inputStream.use { lireFluxBorne(it) }
+}
+
+internal fun lireFluxBorne(
+    flux: InputStream,
+    tailleMaxOctets: Int = TAILLE_MAX_REPONSE_ROUTAGE_OCTETS,
+): String {
+    val tampon = ByteArray(16 * 1024)
+    val sortie = ByteArrayOutputStream()
+    var total = 0
+    while (true) {
+        val n = flux.read(tampon)
+        if (n < 0) break
+        total += n
+        if (total > tailleMaxOctets) {
+            throw RouteurBoucle.Erreur("Réponse du service d'itinéraire trop volumineuse.")
+        }
+        sortie.write(tampon, 0, n)
+    }
+    return sortie.toString(Charsets.UTF_8.name())
 }

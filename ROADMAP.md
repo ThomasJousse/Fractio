@@ -27,9 +27,9 @@
 - [x] Couvrir ces scénarios par des tests Robolectric dédiés (`SortieServiceTest.kt` / `OptimisationsTest.kt`)
 
 ## Lot 6 — Terminer le durcissement réseau, la validation JSON et les derniers retours d'erreur
-- [ ] Plafonner la taille des réponses HTTP dans `RouteurRequetes.kt` et journaliser les replis ORS / Valhalla / OSRM dans `RouteurBoucle.kt`
-- [ ] Valider les coordonnées GPS importées (`domicile`, `PointGps` dans les bornes WGS84 finies) dans `Sauvegarde.kt`, avec tests unitaires dans `:core`
-- [ ] Afficher un message clair en cas de refus de localisation dans `ReglagesGpsAudio.kt` et protéger les actions base de données dans `EcranSeances.kt`, `EditeurViewModel.kt` / `EcranEditeur.kt` et `EcranJournal.kt` avec retour d'erreur visible
+- [x] Plafonner la taille des réponses HTTP dans `RouteurRequetes.kt` et journaliser les replis ORS / Valhalla / OSRM dans `RouteurBoucle.kt`
+- [x] Valider les coordonnées GPS importées (`domicile`, `PointGps` dans les bornes WGS84 finies) dans `Sauvegarde.kt`, avec tests unitaires dans `:core`
+- [x] Afficher un message clair en cas de refus de localisation dans `ReglagesGpsAudio.kt` et protéger les actions base de données dans `EcranSeances.kt`, `EditeurViewModel.kt` / `EcranEditeur.kt` et `EcranJournal.kt` avec retour d'erreur visible
 
 ## Lot 7 — Améliorer les états de chargement, l'anti-double-clic et l'accessibilité
 - [ ] Bloquer les doubles appuis sur « Rechercher une mise à jour », « Enregistrer ma position » et « Exporter / Importer » (`ReglagesSauvegardeMaj.kt`, `ReglagesGpsAudio.kt`) avec état de chargement visible, et remonter la progression de téléchargement sur le thread principal

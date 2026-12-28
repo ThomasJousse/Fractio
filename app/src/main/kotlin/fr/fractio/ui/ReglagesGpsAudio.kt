@@ -78,6 +78,8 @@ internal fun SectionGps() {
                     messageDomicile = "Position introuvable pour l'instant."
                 }
             }
+        } else {
+            messageDomicile = "Autorisation de localisation refusée. Active-la pour enregistrer ton domicile."
         }
     }
 

@@ -26,6 +26,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -67,21 +70,32 @@ fun EcranEditeur(
     val vm: EditeurViewModel = viewModel(key = "editeur-$seanceId-$ouverture") { EditeurViewModel(appli, seanceId) }
     val seance by vm.seance.collectAsStateWithLifecycle()
     val chargee by vm.chargee.collectAsStateWithLifecycle()
+    val erreur by vm.erreur.collectAsStateWithLifecycle()
     val profilVitesses by appli.reglages.profilVitesses.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
     val retour = {
         vm.quitter()
         onRetour()
     }
 
-    if (chargee && seance == null) {
+    if (chargee && seance == null && erreur == null) {
         LaunchedEffect(seanceId) { onRetour() }
         return
+    }
+
+    LaunchedEffect(erreur, seance != null) {
+        val message = erreur ?: return@LaunchedEffect
+        if (seance != null) {
+            snackbar.showSnackbar(message)
+            vm.effacerErreur()
+        }
     }
 
     BackHandler(onBack = retour)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -108,7 +122,26 @@ fun EcranEditeur(
             )
         },
     ) { marges ->
-        val s = seance ?: return@Scaffold
+        val s = seance
+        if (s == null) {
+            if (chargee && erreur != null) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(marges)
+                        .padding(horizontal = 32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        erreur ?: "Impossible de charger cette séance.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+            return@Scaffold
+        }
         Column(
             Modifier
                 .fillMaxSize()

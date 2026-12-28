@@ -26,6 +26,7 @@ import fr.fractio.gps.ControleurCarte
 import fr.fractio.gps.PartageGpx
 import fr.fractio.gps.RouteurBoucle
 import fr.fractio.gps.configurerOsmdroid
+import fr.fractio.gps.lireFluxBorne
 import fr.fractio.ui.DepartBoucleViewModel
 import fr.fractio.ui.RequeteBoucle
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,7 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.views.MapView
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.time.Duration
@@ -233,6 +235,21 @@ class GpsAndroidTest {
             annuleeRecalcul = true
         }
         assertTrue(annuleeRecalcul)
+    }
+
+    @Test
+    fun `lireFluxBorne plafonne la taille des reponses http de routage`() {
+        val valide = "{\"routes\":[]}"
+        assertEquals(valide, lireFluxBorne(ByteArrayInputStream(valide.toByteArray()), tailleMaxOctets = 64))
+
+        val tropGrand = ByteArray(128) { 'x'.code.toByte() }
+        var rejetee = false
+        try {
+            lireFluxBorne(ByteArrayInputStream(tropGrand), tailleMaxOctets = 64)
+        } catch (e: RouteurBoucle.Erreur) {
+            rejetee = e.message == "Réponse du service d'itinéraire trop volumineuse."
+        }
+        assertTrue("Une réponse routage dépassant le plafond doit être rejetée", rejetee)
     }
 
     @Test
