@@ -1,10 +1,13 @@
 package fr.fractio.core
 
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class GpsTest {
@@ -207,5 +210,95 @@ class GpsTest {
         assertEquals(stats.distanceParcourueMetres, guidage.distanceParcourueMetres)
         assertTrue(stats.distanceParcourueMetres in 215..225, "dist=${stats.distanceParcourueMetres}")
         assertEquals(1234, guidage.etatCourant(distanceParcourueMetres = 1234).distanceParcourueMetres)
+    }
+
+    @Test
+    fun `parcours boucle expose arrivee et estBoucle sans modifier la serialisation json`() {
+        val arriveeProche = GeometrieGps.deplacer(paris, 35.0, 90.0)
+        val arriveeLoin = GeometrieGps.deplacer(paris, 1500.0, 45.0)
+
+        val boucleFermee = ParcoursBoucle(
+            depart = paris,
+            points = listOf(paris, GeometrieGps.deplacer(paris, 400.0, 0.0), arriveeProche),
+            instructions = emptyList(),
+            distanceTotaleMetres = 900,
+        )
+        assertEquals(arriveeProche, boucleFermee.arrivee)
+        assertTrue(boucleFermee.estBoucle)
+
+        val trajetOuvert = ParcoursBoucle(
+            depart = paris,
+            points = listOf(paris, arriveeLoin),
+            instructions = emptyList(),
+            distanceTotaleMetres = 1800,
+        )
+        assertEquals(arriveeLoin, trajetOuvert.arrivee)
+        assertFalse(trajetOuvert.estBoucle)
+
+        val vide = ParcoursBoucle(
+            depart = paris,
+            points = emptyList(),
+            instructions = emptyList(),
+            distanceTotaleMetres = 0,
+        )
+        assertEquals(paris, vide.arrivee)
+        assertTrue(vide.estBoucle)
+
+        val json = Json.encodeToString(trajetOuvert)
+        assertFalse("\"arrivee\"" in json, "arrivee ne doit pas être sérialisé : $json")
+        assertFalse("\"estBoucle\"" in json, "estBoucle ne doit pas être sérialisé : $json")
+        assertEquals(trajetOuvert, Json.decodeFromString<ParcoursBoucle>(json))
+    }
+
+    @Test
+    fun `generateur waypoints trajet gere direct, rallonge calibree et variantes gauche droite`() {
+        val destination = GeometrieGps.deplacer(paris, 2000.0, 0.0) // plein Nord, 2 km à vol d'oiseau
+
+        // Trajet direct sans cible ou avec cible inférieure au direct estimé
+        assertEquals(listOf(paris, destination), GenerateurWaypoints.trajet(paris, destination))
+        assertEquals(listOf(paris, destination), GenerateurWaypoints.trajet(paris, destination, distanceCibleMetres = 2200.0))
+
+        // Rallonge modérée (~4 km cible => ~3125 m à vol d'oiseau)
+        val droite = GenerateurWaypoints.trajet(paris, destination, distanceCibleMetres = 4000.0, variante = 0)
+        val gauche = GenerateurWaypoints.trajet(paris, destination, distanceCibleMetres = 4000.0, variante = 1)
+        assertEquals(4, droite.size)
+        assertEquals(paris, droite.first())
+        assertEquals(destination, droite.last())
+        assertEquals(paris, gauche.first())
+        assertEquals(destination, gauche.last())
+
+        // Vers le Nord : variante paire part à l'Est (droite), variante impaire à l'Ouest (gauche)
+        assertTrue(droite[1].lon > paris.lon, "Variante 0 doit dévier à droite (Est)")
+        assertTrue(gauche[1].lon < paris.lon, "Variante 1 doit dévier à gauche (Ouest)")
+
+        // Longueur à vol d'oiseau calibrée sur cible / facteurDetour (4000 / 1.28 = 3125 m)
+        val longueurDroite = GeometrieGps.longueurTraceMetres(droite)
+        val longueurGauche = GeometrieGps.longueurTraceMetres(gauche)
+        assertTrue(abs(longueurDroite - 3125.0) < 40.0, "longueurDroite=$longueurDroite")
+        assertTrue(abs(longueurGauche - 3125.0) < 40.0, "longueurGauche=$longueurGauche")
+
+        // Variantes 2 et 4 offrent des profils décalés distincts
+        val debut = GenerateurWaypoints.trajet(paris, destination, distanceCibleMetres = 4000.0, variante = 2)
+        val fin = GenerateurWaypoints.trajet(paris, destination, distanceCibleMetres = 4000.0, variante = 4)
+        assertNotEquals(droite[1], debut[1])
+        assertNotEquals(debut[1], fin[1])
+        assertTrue(debut[1].lat < fin[1].lat)
+
+        // Grande rallonge (> 1,75x vol d'oiseau) : grande arche à 3 points intermédiaires (5 points)
+        val grandeArche = GenerateurWaypoints.trajet(paris, destination, distanceCibleMetres = 6400.0, variante = 0)
+        assertEquals(5, grandeArche.size)
+        assertEquals(paris, grandeArche.first())
+        assertEquals(destination, grandeArche.last())
+        val longueurArche = GeometrieGps.longueurTraceMetres(grandeArche)
+        assertTrue(abs(longueurArche - 5000.0) < 60.0, "longueurArche=$longueurArche")
+
+        // Variante négative normalisée sans erreur
+        assertEquals(gauche, GenerateurWaypoints.trajet(paris, destination, distanceCibleMetres = 4000.0, variante = -5))
+
+        // Départ et arrivée confondus avec rallonge : se rabat sur une boucle vers arrivee
+        val boucleRepli = GenerateurWaypoints.trajet(paris, paris, distanceCibleMetres = 3000.0, variante = 0)
+        assertEquals(5, boucleRepli.size)
+        assertEquals(paris, boucleRepli.first())
+        assertEquals(paris, boucleRepli.last())
     }
 }

@@ -2,6 +2,8 @@ package fr.fractio.core
 
 import kotlinx.serialization.Serializable
 import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -32,7 +34,7 @@ data class InstructionGps(
     val directionSortieRondPoint: DirectionVirage? = null,
 )
 
-/** Parcours en boucle calculé avant la sortie (ou recalculé en cours de route). */
+/** Parcours calculé avant la sortie (boucle ou trajet A→B, ou recalculé en cours de route). */
 @Serializable
 data class ParcoursBoucle(
     val depart: PointGps,
@@ -40,7 +42,18 @@ data class ParcoursBoucle(
     val instructions: List<InstructionGps>,
     val distanceTotaleMetres: Int,
     val source: String = "",
-)
+) {
+    /** Destination réelle du parcours (dernier point du tracé, ou [depart] si le tracé est vide). */
+    val arrivee: PointGps get() = points.lastOrNull() ?: depart
+
+    /** Vrai si le parcours revient à proximité du point de départ (boucle fermée). */
+    val estBoucle: Boolean
+        get() = GeometrieGps.distanceMetres(depart, arrivee) <= SEUIL_BOUCLE_FERMEE_METRES
+
+    companion object {
+        const val SEUIL_BOUCLE_FERMEE_METRES = 80.0
+    }
+}
 
 /**
  * Phrases de guidage vocal au casque : avec nom de rue, SANS mentionner la distance
@@ -144,6 +157,13 @@ object GenerateurWaypoints {
     const val DISTANCE_BOUCLE_MIN_METRES = 600.0
     const val DISTANCE_BOUCLE_MAX_METRES = 45_000.0
     const val PAS_DISTANCE_BOUCLE_METRES = 500
+    const val PAS_RALLONGE_TRAJET_METRES = 500
+
+    private const val SEUIL_POINTS_CONFONDUS_METRES = 50.0
+    private const val RATIO_DETOUR_MIN = 1.02
+    private const val RATIO_GRANDE_ARCHE = 1.75
+    private const val ITERATIONS_CALIBRATION_DETOUR = 28
+    private const val NOMBRE_VARIANTES_TRAJET = 6
 
     /** 8 orientations réparties pour varier naturellement à chaque « Autre boucle ». */
     private val CAPS = doubleArrayOf(0.0, 90.0, 180.0, 270.0, 45.0, 135.0, 225.0, 315.0)
@@ -213,5 +233,147 @@ object GenerateurWaypoints {
         val coteLateral = if (ecartCap >= 0.0) (capRetour + 90.0) % 360.0 else (capRetour + 270.0) % 360.0
         val detour = GeometrieGps.deplacer(milieu, h, coteLateral)
         return listOf(position, detour, domicile)
+    }
+
+    /**
+     * Génère les points de passage pour un trajet piéton [depart] → [arrivee], direct ou avec
+     * rallonge de distance jusqu'à [distanceCibleMetres].
+     *
+     * [variante] alterne le côté du détour (pair = droite, impair = gauche) et son profil
+     * (centré, décalé vers le départ, décalé vers l'arrivée) pour varier les propositions.
+     */
+    fun trajet(
+        depart: PointGps,
+        arrivee: PointGps,
+        distanceCibleMetres: Double? = null,
+        variante: Int = 0,
+        facteurDetour: Double = 1.28,
+    ): List<PointGps> {
+        if (distanceCibleMetres == null) return listOf(depart, arrivee)
+
+        val cible = distanceCibleMetres.coerceAtMost(DISTANCE_BOUCLE_MAX_METRES)
+        val facteur = facteurDetour.coerceIn(1.0, 3.0)
+        val directe = GeometrieGps.distanceMetres(depart, arrivee)
+
+        if (directe < SEUIL_POINTS_CONFONDUS_METRES) {
+            if (cible < DISTANCE_BOUCLE_MIN_METRES) return listOf(depart, arrivee)
+            val sensHoraire = ((variante % 2) + 2) % 2 == 0
+            val bouclePts = boucle(
+                depart = depart,
+                distanceCibleMetres = cible,
+                capDegres = capPourIndex(variante),
+                facteurDetour = facteur,
+                sensHoraire = sensHoraire,
+            )
+            return bouclePts.dropLast(1) + arrivee
+        }
+
+        val cibleVolOiseau = cible / facteur
+        if (cibleVolOiseau <= directe * RATIO_DETOUR_MIN) {
+            return listOf(depart, arrivee)
+        }
+
+        val cap = GeometrieGps.capDegres(depart, arrivee)
+        val idxVariante = ((variante % NOMBRE_VARIANTES_TRAJET) + NOMBRE_VARIANTES_TRAJET) % NOMBRE_VARIANTES_TRAJET
+        val coteDroit = idxVariante % 2 == 0
+        val forme = idxVariante / 2
+        val grandeArche = cibleVolOiseau > directe * RATIO_GRANDE_ARCHE
+
+        val hauteur = chercherHauteurDetour(directe, cibleVolOiseau, forme, grandeArche)
+        val intermediaires = pointsDetourLocaux(directe, hauteur, forme, grandeArche).map { (x, y) ->
+            deplacerDansRepere(depart, cap, x, y, coteDroit)
+        }
+        return buildList(intermediaires.size + 2) {
+            add(depart)
+            addAll(intermediaires)
+            add(arrivee)
+        }
+    }
+
+    private fun chercherHauteurDetour(
+        directe: Double,
+        cibleVolOiseau: Double,
+        forme: Int,
+        grandeArche: Boolean,
+    ): Double {
+        var bas = 0.0
+        var haut = cibleVolOiseau
+        repeat(ITERATIONS_CALIBRATION_DETOUR) {
+            val milieu = (bas + haut) / 2.0
+            val longueur = longueurPolyligneLocale(directe, pointsDetourLocaux(directe, milieu, forme, grandeArche))
+            if (longueur < cibleVolOiseau) bas = milieu else haut = milieu
+        }
+        return (bas + haut) / 2.0
+    }
+
+    private fun pointsDetourLocaux(
+        directe: Double,
+        h: Double,
+        forme: Int,
+        grandeArche: Boolean,
+    ): List<Pair<Double, Double>> = if (grandeArche) {
+        when (forme) {
+            1 -> listOf(
+                (0.15 * directe - 0.35 * h) to (0.80 * h),
+                (0.40 * directe) to h,
+                (0.70 * directe + 0.20 * h) to (0.70 * h),
+            )
+            2 -> listOf(
+                (0.30 * directe - 0.20 * h) to (0.70 * h),
+                (0.60 * directe) to h,
+                (0.85 * directe + 0.35 * h) to (0.80 * h),
+            )
+            else -> listOf(
+                (0.25 * directe - 0.30 * h) to (0.75 * h),
+                (0.50 * directe) to h,
+                (0.75 * directe + 0.30 * h) to (0.75 * h),
+            )
+        }
+    } else {
+        when (forme) {
+            1 -> listOf(
+                (0.20 * directe) to (0.95 * h),
+                (0.55 * directe) to h,
+            )
+            2 -> listOf(
+                (0.45 * directe) to h,
+                (0.80 * directe) to (0.95 * h),
+            )
+            else -> listOf(
+                (0.25 * directe) to h,
+                (0.75 * directe) to h,
+            )
+        }
+    }
+
+    private fun longueurPolyligneLocale(directe: Double, intermediaires: List<Pair<Double, Double>>): Double {
+        var total = 0.0
+        var prevX = 0.0
+        var prevY = 0.0
+        for ((x, y) in intermediaires) {
+            total += hypot(x - prevX, y - prevY)
+            prevX = x
+            prevY = y
+        }
+        total += hypot(directe - prevX, -prevY)
+        return total
+    }
+
+    private fun deplacerDansRepere(
+        depart: PointGps,
+        cap: Double,
+        x: Double,
+        y: Double,
+        coteDroit: Boolean,
+    ): PointGps {
+        val rayon = hypot(x, y)
+        if (rayon <= 0.0) return depart
+        val angleLocal = Math.toDegrees(atan2(y, x))
+        val capPoint = if (coteDroit) {
+            (cap + angleLocal + 360.0) % 360.0
+        } else {
+            (cap - angleLocal + 360.0) % 360.0
+        }
+        return GeometrieGps.deplacer(depart, rayon, capPoint)
     }
 }

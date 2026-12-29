@@ -1,10 +1,10 @@
 # Roadmap
 
 ## Lot 1 — Moteur cœur : trajets A→B avec rallonge et séances sur mesure
-- [ ] Ajouter sur `ParcoursBoucle` dans `:core` les propriétés calculées `arrivee` (`points.lastOrNull() ?: depart`) et `estBoucle` (sans modifier le schéma JSON ni Room).
-- [ ] Ajouter dans `GenerateurWaypoints` (`:core`) la génération de points de passage pour un trajet point A → point B direct ou avec rallonge de distance (détours latéraux calibrés et variantes gauche/droite).
-- [ ] Créer dans `:core` un générateur pur `GenerateurSeancesPourTrace` qui construit 4 propositions de séances complètes (Échauffement, Corps, Retour au calme) calibrées sur la distance d'une trace et le `ProfilVitesses` (Alternance douce, Endurance continue, Fractionné rythmé, Fartlek & variations), avec options de dosage cumulables (`+ de marche`, `+ de footing`, `+ de blocs`) recalibrant les durées pour rester calées sur la distance de la trace.
-- [ ] Couvrir toute la nouvelle logique métier par des tests unitaires complets dans `:core` (cas normaux, courtes et longues distances, différents profils de vitesses, effets de chaque option de dosage, bornes métier) et vérifier `:core:detekt :core:test`.
+- [x] Ajouter sur `ParcoursBoucle` dans `:core` les propriétés calculées `arrivee` (`points.lastOrNull() ?: depart`) et `estBoucle` (sans modifier le schéma JSON ni Room).
+- [x] Ajouter dans `GenerateurWaypoints` (`:core`) la génération de points de passage pour un trajet point A → point B direct ou avec rallonge de distance (détours latéraux calibrés et variantes gauche/droite).
+- [x] Créer dans `:core` un générateur pur `GenerateurSeancesPourTrace` qui construit 4 propositions de séances complètes (Échauffement, Corps, Retour au calme) calibrées sur la distance d'une trace et le `ProfilVitesses` (Alternance douce, Endurance continue, Fractionné rythmé, Fartlek & variations), avec options de dosage cumulables (`+ de marche`, `+ de footing`, `+ de blocs`) recalibrant les durées pour rester calées sur la distance de la trace.
+- [x] Couvrir toute la nouvelle logique métier par des tests unitaires complets dans `:core` (cas normaux, courtes et longues distances, différents profils de vitesses, effets de chaque option de dosage, bornes métier) et vérifier `:core:detekt :core:test`.
 
 ## Lot 2 — Routage A→B, recherche d'adresses OSM, carte et guidage vers destination
 - [ ] Ajouter dans `RouteurBoucle` le calcul d'itinéraire piéton point A → point B avec rallonge de distance optionnelle et variante de détour (ORS si clé → Valhalla piéton → OSRM piéton, avec ajustement du facteur de détour quand rallonge > 0).
