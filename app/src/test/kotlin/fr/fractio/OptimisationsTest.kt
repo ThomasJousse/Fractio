@@ -24,6 +24,7 @@ import fr.fractio.donnees.Reglages
 import fr.fractio.maj.MiseAJour
 import fr.fractio.sortie.SortieEnDirect
 import fr.fractio.sortie.SortieService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -365,5 +366,35 @@ class OptimisationsTest {
                 gpsAutoriseSysteme = true,
             ),
         )
+    }
+
+    @Test
+    fun `copierSeancePourPersonnalisation gere succes echec et annulation`() = runBlocking {
+        val source = Seance(nom = "Fractionné test", corps = listOf(Etape(dureeSecondes = 60, allure = Allure.FOOTING)))
+        val copieAttendue = source.dupliquer("Fractionné test (2)")
+
+        // Succès : renvoie la copie produite par le dépôt.
+        val succes = copierSeancePourPersonnalisation(source) { copieAttendue }
+        assertEquals(ResultatCopieSeance.Succes(copieAttendue), succes)
+
+        // Échec d'écriture en base : capturé proprement avec message utilisateur clair.
+        val echec = copierSeancePourPersonnalisation(source) {
+            throw IllegalStateException("Disque plein")
+        }
+        assertTrue(echec is ResultatCopieSeance.Echec)
+        val message = (echec as ResultatCopieSeance.Echec).message
+        assertTrue(message.contains("Impossible de copier"))
+        assertFalse(message.contains("Disque plein"))
+
+        // Annulation de coroutine : toujours repropagée.
+        var annulationPropagee = false
+        try {
+            copierSeancePourPersonnalisation(source) {
+                throw CancellationException("annulée")
+            }
+        } catch (_: CancellationException) {
+            annulationPropagee = true
+        }
+        assertTrue("CancellationException doit être repropagée", annulationPropagee)
     }
 }

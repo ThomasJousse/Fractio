@@ -67,6 +67,7 @@ import fr.fractio.ui.autorisationsSortie
 import fr.fractio.ui.batterieExclue
 import fr.fractio.ui.demanderExclusionBatterie
 import fr.fractio.ui.ouvrir
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -103,6 +104,40 @@ internal fun resoudreParcoursApresAutorisations(
     return if (accordeeDansReponse || gpsAutoriseSysteme) parcours else null
 }
 
+private const val TAG_NAVIGATION = "FractioNavigation"
+
+internal sealed interface ResultatCopieSeance {
+    data class Succes(val seance: Seance) : ResultatCopieSeance
+    data class Echec(val message: String) : ResultatCopieSeance
+}
+
+internal suspend fun copierSeancePourPersonnalisation(
+    source: Seance,
+    copier: suspend (Seance) -> Seance,
+): ResultatCopieSeance = try {
+    ResultatCopieSeance.Succes(copier(source))
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Log.w(TAG_NAVIGATION, "Échec de la copie de séance pour personnalisation (${e::class.simpleName})", e)
+    ResultatCopieSeance.Echec(
+        "Impossible de copier cette séance dans « Mes séances ». Réessaie dans un instant.",
+    )
+}
+
+@Composable
+internal fun DialogueErreurPersonnalisation(
+    message: String,
+    onFermer: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onFermer,
+        title = { Text("Copie impossible") },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onFermer) { Text("OK") } },
+    )
+}
+
 private var voixVerifiee = false
 
 @Composable
@@ -119,11 +154,19 @@ private fun AppFractio() {
         val origine = (destination as? Destination.Onglets)?.onglet ?: Onglet.SEANCES
         destination = Destination.Editeur(id, ouvertures, origine)
     }
+    var erreurPersonnalisation by rememberSaveable { mutableStateOf<String?>(null) }
     val personnaliser: (Seance) -> Unit = { source ->
         scope.launch {
-            val copie = depot.copierDepuisCatalogue(source)
-            ouvertures++
-            destination = Destination.Editeur(copie.id, ouvertures, Onglet.SEANCES)
+            when (val resultat = copierSeancePourPersonnalisation(source, depot::copierDepuisCatalogue)) {
+                is ResultatCopieSeance.Succes -> {
+                    erreurPersonnalisation = null
+                    ouvertures++
+                    destination = Destination.Editeur(resultat.seance.id, ouvertures, Onglet.SEANCES)
+                }
+                is ResultatCopieSeance.Echec -> {
+                    erreurPersonnalisation = resultat.message
+                }
+            }
         }
     }
 
@@ -222,6 +265,13 @@ private fun AppFractio() {
                 }) { Text("Installer la voix") }
             },
             dismissButton = { TextButton(onClick = { voixAbsente = false }) { Text("Plus tard") } },
+        )
+    }
+
+    erreurPersonnalisation?.let { message ->
+        DialogueErreurPersonnalisation(
+            message = message,
+            onFermer = { erreurPersonnalisation = null },
         )
     }
 

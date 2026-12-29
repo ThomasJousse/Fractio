@@ -341,4 +341,32 @@ class TrajetGpsUiTest {
         attendreTexte("Échauffement")
         attendreTexte("Retour au calme")
     }
+
+    @Test
+    fun `dialogue erreur personnalisation affiche le message clair et se ferme sur OK`() {
+        var message by mutableStateOf<String?>(
+            "Impossible de copier cette séance dans « Mes séances ». Réessaie dans un instant.",
+        )
+
+        compose.setContent {
+            ThemeFractio {
+                message?.let { texte ->
+                    DialogueErreurPersonnalisation(
+                        message = texte,
+                        onFermer = { message = null },
+                    )
+                }
+            }
+        }
+
+        attendreTexte("Copie impossible")
+        compose.onNodeWithText("Impossible de copier cette séance dans « Mes séances ». Réessaie dans un instant.")
+            .assertIsDisplayed()
+        compose.onNodeWithText("OK").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Copie impossible", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(null, message)
+    }
 }
