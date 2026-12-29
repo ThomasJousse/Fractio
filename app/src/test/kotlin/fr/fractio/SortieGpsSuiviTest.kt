@@ -122,7 +122,7 @@ class SortieGpsSuiviTest {
         var reveils = 0
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val pm = appli.getSystemService(PowerManager::class.java)!!
-        shadowOf(pm).setIsInteractive(true)
+        shadowOf(pm).turnScreenOn(true)
 
         val controleur = SortieGpsControleur(
             context = appli,
