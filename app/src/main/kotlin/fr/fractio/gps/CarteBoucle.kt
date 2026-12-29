@@ -72,6 +72,7 @@ fun CarteBoucle(
     suivrePosition: Boolean = false,
     pointDepart: PointGps? = null,
     pointArrivee: PointGps? = null,
+    pointsPassage: List<PointGps> = emptyList(),
     onAppuiCarte: ((PointGps) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -81,6 +82,8 @@ fun CarteBoucle(
     val couleurHalo = Washi.papier.toArgb()
     val couleurDepart = Washi.matchaFonce.toArgb()
     val couleurArrivee = Washi.sangoFonce.toArgb()
+    val couleurPassageFond = Washi.sumi.toArgb()
+    val couleurPassageTexte = Washi.papierClair.toArgb()
     val couleurPosition = Washi.mizuFonce.toArgb()
     val fondAttente = Washi.papierFonce
 
@@ -148,6 +151,12 @@ fun CarteBoucle(
                 couleurArrivee = couleurArrivee,
                 couleurHalo = couleurHalo,
             )
+            val passagesModifies = controleur.mettreAJourPointsPassage(
+                pointsPassage = pointsPassage,
+                couleurFond = couleurPassageFond,
+                couleurHalo = couleurHalo,
+                couleurTexte = couleurPassageTexte,
+            )
             val positionModifiee = controleur.mettreAJourPosition(
                 position = position,
                 aUnParcours = parcours != null,
@@ -155,7 +164,7 @@ fun CarteBoucle(
                 couleurPosition = couleurPosition,
                 couleurHalo = couleurHalo,
             )
-            if (themeModifie || appuiModifie || traceModifiee || selectionModifiee || positionModifiee) {
+            if (themeModifie || appuiModifie || traceModifiee || selectionModifiee || passagesModifies || positionModifiee) {
                 mapView.invalidate()
             }
         },

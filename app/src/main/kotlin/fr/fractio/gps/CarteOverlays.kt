@@ -1,9 +1,12 @@
 package fr.fractio.gps
 
 import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -14,6 +17,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Overlay
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.min
 
 internal fun pastilleDrawable(couleur: Int, bord: Int, taillePx: Int): GradientDrawable =
     GradientDrawable().apply {
@@ -40,6 +44,82 @@ internal fun pastilleArriveeDrawable(couleur: Int, bord: Int, taillePx: Int): Dr
         setLayerInset(1, marge, marge, marge, marge)
     }
 }
+
+/** Pastille circulaire numérotée (`1`, `2`, `3`…) pour les points de passage posés sur la carte. */
+internal class PastilleNumeroteeDrawable(
+    val numero: Int,
+    couleurFond: Int,
+    couleurBord: Int,
+    couleurTexte: Int,
+    private val taillePx: Int = 38,
+) : Drawable() {
+
+    private val texte = numero.toString()
+    private val epaisseurBord = 4f
+    private val paintFond = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = couleurFond
+        style = Paint.Style.FILL
+    }
+    private val paintBord = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = couleurBord
+        style = Paint.Style.STROKE
+        strokeWidth = epaisseurBord
+    }
+    private val paintTexte = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = couleurTexte
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        textSize = if (texte.length >= 2) taillePx * 0.42f else taillePx * 0.48f
+    }
+
+    override fun draw(canvas: Canvas) {
+        val largeur = if (bounds.width() > 0) bounds.width().toFloat() else taillePx.toFloat()
+        val hauteur = if (bounds.height() > 0) bounds.height().toFloat() else taillePx.toFloat()
+        val cx = if (bounds.width() > 0) bounds.exactCenterX() else largeur / 2f
+        val cy = if (bounds.height() > 0) bounds.exactCenterY() else hauteur / 2f
+        val rayon = (min(largeur, hauteur) / 2f - epaisseurBord / 2f).coerceAtLeast(1f)
+
+        canvas.drawCircle(cx, cy, rayon, paintFond)
+        canvas.drawCircle(cx, cy, rayon, paintBord)
+
+        val fm = paintTexte.fontMetrics
+        val yTexte = cy - (fm.descent + fm.ascent) / 2f
+        canvas.drawText(texte, cx, yTexte, paintTexte)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paintFond.alpha = alpha
+        paintBord.alpha = alpha
+        paintTexte.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        paintFond.colorFilter = colorFilter
+        paintBord.colorFilter = colorFilter
+        paintTexte.colorFilter = colorFilter
+    }
+
+    @Deprecated("Requis par android.graphics.drawable.Drawable")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    override fun getIntrinsicWidth(): Int = taillePx
+
+    override fun getIntrinsicHeight(): Int = taillePx
+}
+
+internal fun pastilleNumeroteeDrawable(
+    numero: Int,
+    couleurFond: Int,
+    bord: Int,
+    couleurTexte: Int,
+    taillePx: Int = 38,
+): PastilleNumeroteeDrawable = PastilleNumeroteeDrawable(
+    numero = numero,
+    couleurFond = couleurFond,
+    couleurBord = bord,
+    couleurTexte = couleurTexte,
+    taillePx = taillePx,
+)
 
 /** Point bleu lumineux représentant le coureur en direct sur la carte. */
 internal class PointCoureurOverlay(

@@ -1,5 +1,6 @@
 package fr.fractio.gps
 
+import fr.fractio.core.FiltreDeplacementGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,21 +14,47 @@ import java.net.URL
 import java.util.Locale
 
 internal const val TAILLE_MAX_REPONSE_ROUTAGE_OCTETS = 4 * 1024 * 1024
+internal const val RAYON_WAYPOINT_AUTO_METRES = 120
+internal const val RAYON_WAYPOINT_MANUEL_METRES = 25
+internal const val MAX_WAYPOINTS_REQUETE = RouteurBoucle.MAX_POINTS_ROUTAGE + 5
 
-internal fun itineraireValhalla(waypoints: List<PointGps>): ParcoursBoucle {
-    val corps = buildJsonObject {
+/** Point de passage envoyé aux moteurs de routage : distingue point automatique et point posé manuellement. */
+internal data class WaypointRoutage(
+    val point: PointGps,
+    val manuel: Boolean = false,
+)
+
+internal fun validerWaypointsRequete(waypoints: List<WaypointRoutage>) {
+    if (waypoints.size < 2) {
+        throw RouteurBoucle.Erreur("Au moins 2 points sont nécessaires pour calculer l'itinéraire.")
+    }
+    val nbManuels = waypoints.count { it.manuel }
+    if (nbManuels > RouteurBoucle.MAX_POINTS_ROUTAGE || waypoints.size > MAX_WAYPOINTS_REQUETE) {
+        throw RouteurBoucle.Erreur("Maximum ${RouteurBoucle.MAX_POINTS_ROUTAGE} points autorisés pour un itinéraire.")
+    }
+    if (waypoints.any { !FiltreDeplacementGps.estPointValide(it.point) }) {
+        throw RouteurBoucle.Erreur("Coordonnées d'itinéraire invalides.")
+    }
+}
+
+internal fun construireCorpsValhalla(waypoints: List<WaypointRoutage>): String {
+    validerWaypointsRequete(waypoints)
+    return buildJsonObject {
         put(
             "locations",
             buildJsonArray {
-                for ((idx, p) in waypoints.withIndex()) {
+                for ((idx, wp) in waypoints.withIndex()) {
                     val intermediaire = idx in 1 until waypoints.lastIndex
                     add(
                         buildJsonObject {
-                            put("lat", p.lat)
-                            put("lon", p.lon)
-                            // « through » + rayon 120 m sur les points intermédiaires : évite les impasses et demi-tours en antenne.
+                            put("lat", wp.point.lat)
+                            put("lon", wp.point.lon)
+                            // « through » évite les demi-tours en antenne ; rayon serré (25 m) sur les points manuels,
+                            // rayon large (120 m) sur les waypoints automatiques.
                             put("type", if (intermediaire) "through" else "break")
-                            if (intermediaire) put("radius", 120)
+                            if (intermediaire) {
+                                put("radius", if (wp.manuel) RAYON_WAYPOINT_MANUEL_METRES else RAYON_WAYPOINT_AUTO_METRES)
+                            }
                         },
                     )
                 }
@@ -56,19 +83,27 @@ internal fun itineraireValhalla(waypoints: List<PointGps>): ParcoursBoucle {
             },
         )
     }.toString()
-
-    val reponse = requetePost("https://valhalla1.openstreetmap.de/route", corps)
-    return parserReponseValhalla(reponse, waypoints.first())
 }
 
-internal fun itineraireOsrm(waypoints: List<PointGps>): ParcoursBoucle {
+internal fun itineraireValhalla(waypoints: List<WaypointRoutage>): ParcoursBoucle {
+    val corps = construireCorpsValhalla(waypoints)
+    val reponse = requetePost("https://valhalla1.openstreetmap.de/route", corps)
+    return parserReponseValhalla(reponse, waypoints.first().point)
+}
+
+internal fun construireUrlOsrm(waypoints: List<WaypointRoutage>): String {
+    validerWaypointsRequete(waypoints)
     val coords = waypoints.joinToString(";") {
-        String.format(Locale.US, "%.6f,%.6f", it.lon, it.lat)
+        String.format(Locale.US, "%.6f,%.6f", it.point.lon, it.point.lat)
     }
-    val url = "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords" +
+    return "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords" +
         "?overview=full&geometries=polyline&steps=true&continue_straight=true"
+}
+
+internal fun itineraireOsrm(waypoints: List<WaypointRoutage>): ParcoursBoucle {
+    val url = construireUrlOsrm(waypoints)
     val reponse = requeteGet(url)
-    return parserReponseOsrm(reponse, waypoints.first())
+    return parserReponseOsrm(reponse, waypoints.first().point)
 }
 
 internal fun boucleOrs(depart: PointGps, distanceCibleMetres: Double, seed: Int, cle: String): ParcoursBoucle {
@@ -99,19 +134,24 @@ internal fun boucleOrs(depart: PointGps, distanceCibleMetres: Double, seed: Int,
     return parserReponseOrs(reponse)
 }
 
-internal fun itineraireOrs(waypoints: List<PointGps>, cle: String): ParcoursBoucle {
-    val corps = buildJsonObject {
+internal fun construireCorpsOrs(waypoints: List<WaypointRoutage>): String {
+    validerWaypointsRequete(waypoints)
+    return buildJsonObject {
         put(
             "coordinates",
             buildJsonArray {
-                for (p in waypoints) {
-                    add(buildJsonArray { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) })
+                for (wp in waypoints) {
+                    add(buildJsonArray { add(JsonPrimitive(wp.point.lon)); add(JsonPrimitive(wp.point.lat)) })
                 }
             },
         )
         put("language", "fr")
         put("instructions", true)
     }.toString()
+}
+
+internal fun itineraireOrs(waypoints: List<WaypointRoutage>, cle: String): ParcoursBoucle {
+    val corps = construireCorpsOrs(waypoints)
     val reponse = requetePost("https://api.openrouteservice.org/v2/directions/foot-walking/json", corps, cle)
     return parserReponseOrs(reponse)
 }

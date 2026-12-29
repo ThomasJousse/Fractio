@@ -38,6 +38,13 @@ internal class ControleurCarte(private val mapView: MapView) {
         val couleurHalo: Int,
     )
 
+    private data class EtatPointsPassage(
+        val points: List<PointGps>,
+        val couleurFond: Int,
+        val couleurHalo: Int,
+        val couleurTexte: Int,
+    )
+
     internal class RecepteurAppuiCarte(
         var onAppui: ((PointGps) -> Unit)? = null,
     ) : MapEventsReceiver {
@@ -61,6 +68,9 @@ internal class ControleurCarte(private val mapView: MapView) {
 
     private var dernierEtatSelection: EtatSelection? = null
     private val overlaysSelection = mutableListOf<Overlay>()
+
+    private var dernierEtatPointsPassage: EtatPointsPassage? = null
+    private val overlaysPointsPassage = mutableListOf<Overlay>()
 
     private var dernierePosition: PointGps? = null
     private var dernierSuivrePosition: Boolean? = null
@@ -233,7 +243,7 @@ internal class ControleurCarte(private val mapView: MapView) {
             }
         }
 
-        val idx = (indexInsertionTrace() + overlaysTrace.size).coerceAtMost(mapView.overlays.size)
+        val idx = (indexInsertionTrace() + overlaysTrace.size).coerceAtMost(indexAvantCoureur())
         mapView.overlays.addAll(idx, overlaysSelection)
 
         if (geoPts.size == 1) {
@@ -249,6 +259,50 @@ internal class ControleurCarte(private val mapView: MapView) {
                 }
             }
         }
+        return true
+    }
+
+    /**
+     * Affiche des pastilles numérotées (`1`, `2`, `3`…) pour tous les points de passage posés sur la
+     * carte, y compris par-dessus le tracé calculé (sous le point coureur) tout en laissant Départ
+     * et Arrivée distincts.
+     */
+    fun mettreAJourPointsPassage(
+        pointsPassage: List<PointGps>,
+        couleurFond: Int,
+        couleurHalo: Int,
+        couleurTexte: Int,
+    ): Boolean {
+        val pointsValides = pointsPassage.filter { FiltreDeplacementGps.estPointValide(it) }
+        val nouvelEtat = EtatPointsPassage(pointsValides, couleurFond, couleurHalo, couleurTexte)
+        if (nouvelEtat == dernierEtatPointsPassage) return false
+        dernierEtatPointsPassage = nouvelEtat
+
+        if (overlaysPointsPassage.isNotEmpty()) {
+            mapView.overlays.removeAll(overlaysPointsPassage)
+            overlaysPointsPassage.clear()
+        }
+        if (pointsValides.isEmpty()) return true
+
+        for ((index, pt) in pointsValides.withIndex()) {
+            val numero = index + 1
+            overlaysPointsPassage += Marker(mapView).apply {
+                setPosition(GeoPoint(pt.lat, pt.lon))
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                icon = pastilleNumeroteeDrawable(
+                    numero = numero,
+                    couleurFond = couleurFond,
+                    bord = couleurHalo,
+                    couleurTexte = couleurTexte,
+                    taillePx = 38,
+                )
+                title = titrePointPassage(numero)
+            }
+        }
+
+        val idx = (indexInsertionTrace() + overlaysTrace.size + overlaysSelection.size)
+            .coerceAtMost(indexAvantCoureur())
+        mapView.overlays.addAll(idx, overlaysPointsPassage)
         return true
     }
 
@@ -294,7 +348,7 @@ internal class ControleurCarte(private val mapView: MapView) {
         if (suivrePosition) {
             mapView.controller.animateTo(posGeo)
             if (mapView.zoomLevelDouble < 15.5) mapView.controller.setZoom(16.5)
-        } else if (!aUnParcours && overlaysSelection.isEmpty()) {
+        } else if (!aUnParcours && overlaysSelection.isEmpty() && overlaysPointsPassage.isEmpty()) {
             mapView.controller.setCenter(posGeo)
         }
         return true
@@ -302,6 +356,9 @@ internal class ControleurCarte(private val mapView: MapView) {
 
     private fun indexInsertionTrace(): Int =
         if (overlayAppui != null && mapView.overlays.firstOrNull() === overlayAppui) 1 else 0
+
+    private fun indexAvantCoureur(): Int =
+        overlayCoureur?.let { mapView.overlays.indexOf(it) }?.takeIf { it >= 0 } ?: mapView.overlays.size
 
     private fun cleCadrage(parcours: ParcoursBoucle): String =
         "${parcours.distanceTotaleMetres}-${parcours.points.size}-${parcours.points.firstOrNull()}-${parcours.points.lastOrNull()}"
@@ -328,5 +385,6 @@ internal class ControleurCarte(private val mapView: MapView) {
         internal const val TITRE_DEPART_ARRIVEE = "Départ / Arrivée"
         internal const val TITRE_DEPART = "Départ"
         internal const val TITRE_ARRIVEE = "Arrivée"
+        internal fun titrePointPassage(numero: Int): String = "Point $numero"
     }
 }

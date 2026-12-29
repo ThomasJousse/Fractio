@@ -245,7 +245,9 @@ class SortieGpsSuiviTest {
             direSecondaire = { annonces += it },
             reveiller = {},
             fluxGps = { flux },
-            recalculerRetour = { _, _, _, _, _ ->
+            recalculerRetour = { _, _, _, _, _ -> error("recalculerRetour non attendu sur hors-parcours") },
+            recalculerSuite = { _, parcoursRecu, _, _, _ ->
+                assertEquals(parcours, parcoursRecu)
                 appelsRecalcul++
                 nouveauParcours
             },
@@ -291,7 +293,7 @@ class SortieGpsSuiviTest {
             direSecondaire = { annonces += it },
             reveiller = {},
             fluxGps = { flux },
-            recalculerRetour = { _, _, _, _, _ -> error("Réseau indisponible") },
+            recalculerSuite = { _, _, _, _, _ -> error("Réseau indisponible") },
         )
         try {
             controleur.demarrer(active, guidage)
@@ -485,7 +487,8 @@ class SortieGpsSuiviTest {
             direSecondaire = {},
             reveiller = {},
             fluxGps = { fluxHors },
-            recalculerRetour = { _, destination, _, _, _ ->
+            recalculerSuite = { _, parcoursRecu, destination, _, _ ->
+                assertEquals(trajetOuvert, parcoursRecu)
                 destinationsRecues += destination
                 nouveauParcours
             },
@@ -571,7 +574,8 @@ class SortieGpsSuiviTest {
             direSecondaire = {},
             reveiller = {},
             fluxGps = { flux },
-            recalculerRetour = { _, destination, _, _, _ ->
+            recalculerSuite = { _, parcoursRecu, destination, _, _ ->
+                assertEquals(boucleFermee, parcoursRecu)
                 destinationsRecues += destination
                 retourRecalcule
             },

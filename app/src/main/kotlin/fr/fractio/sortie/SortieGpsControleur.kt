@@ -39,6 +39,13 @@ internal class SortieGpsControleur(
         capActuelDegres: Double,
         cleOrs: String,
     ) -> ParcoursBoucle = RouteurBoucle::recalculerRetour,
+    private val recalculerSuite: suspend (
+        position: PointGps,
+        parcoursActif: ParcoursBoucle,
+        destination: PointGps,
+        avancementParcoursMetres: Double,
+        cleOrs: String,
+    ) -> ParcoursBoucle = RouteurBoucle::recalculerSuiteParcours,
 ) {
     private var jobGps: Job? = null
     private var jobRecalcul: Job? = null
@@ -130,17 +137,31 @@ internal class SortieGpsControleur(
             reveiller()
             return
         }
+        val parcoursCourant = a.parcoursActif
+        val avancement = parcoursCourant?.let { p ->
+            (p.distanceTotaleMetres - guidage.etatCourant().distanceRestanteParcoursMetres).toDouble().coerceAtLeast(0.0)
+        } ?: 0.0
         val idRecalcul = ++compteurRecalcul
         jobRecalcul?.cancel()
         jobRecalcul = scope.launch {
             try {
-                val nouveau = recalculerRetour(
-                    position,
-                    destination,
-                    distanceRestanteCibleMetres,
-                    capDegres,
-                    reglages.cleOrs,
-                )
+                val nouveau = if (!estAjustement && parcoursCourant != null && parcoursCourant.points.size >= 2) {
+                    recalculerSuite(
+                        position,
+                        parcoursCourant,
+                        destination,
+                        avancement,
+                        reglages.cleOrs,
+                    )
+                } else {
+                    recalculerRetour(
+                        position,
+                        destination,
+                        distanceRestanteCibleMetres,
+                        capDegres,
+                        reglages.cleOrs,
+                    )
+                }
                 if (!estActive(a)) return@launch
                 a.parcoursActif = nouveau
                 guidage.remplacerParcours(nouveau, SystemClock.elapsedRealtime())

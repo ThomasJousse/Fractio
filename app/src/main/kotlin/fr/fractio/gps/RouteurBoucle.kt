@@ -1,11 +1,13 @@
 package fr.fractio.gps
 
 import android.util.Log
+import fr.fractio.core.EvaluationBoucle
 import fr.fractio.core.FiltreDeplacementGps
 import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
+import fr.fractio.core.QualiteParcours
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -21,13 +23,25 @@ import kotlin.math.abs
  */
 object RouteurBoucle {
 
+    /** Nombre maximal de points posés manuellement dans un itinéraire ou une boucle. */
+    const val MAX_POINTS_ROUTAGE = 25
+
     private const val TAG = "FractioRouteur"
+    private const val FACTEUR_DETOUR_BOUCLE_DEFAUT = 1.32
     private const val FACTEUR_DETOUR_TRAJET_DEFAUT = 1.28
     private const val SEUIL_POINTS_CONFONDUS_METRES = 50.0
+    private const val MAX_ESSAIS_QUALITE = 3
 
     class Erreur(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-    /** Génère une boucle partant et revenant à [depart] pour environ [distanceCibleMetres]. */
+    /**
+     * Génère une boucle partant et revenant à [depart] pour environ [distanceCibleMetres].
+     *
+     * - Si [pointsPassage] est non vide, la boucle passe obligatoirement par tous ces points dans
+     *   l'ordre (rayon de routage serré ~25 m) puis revient au départ avec détour éventuel.
+     * - [tracesDejaVues] sert à sélectionner la meilleure boucle non répétitive et sans allers-retours
+     *   via [QualiteParcours.scoreBoucle] sur plusieurs essais.
+     */
     suspend fun genererBoucle(
         depart: PointGps,
         distanceCibleMetres: Double,
@@ -35,25 +49,63 @@ object RouteurBoucle {
         cleOrs: String = "",
         capDegres: Double? = null,
         sensHoraire: Boolean? = null,
+        pointsPassage: List<PointGps> = emptyList(),
+        tracesDejaVues: List<List<PointGps>> = emptyList(),
     ): ParcoursBoucle = withContext(Dispatchers.IO) {
+        genererBoucleAvecFournisseurs(
+            depart = depart,
+            distanceCibleMetres = distanceCibleMetres,
+            indexCap = indexCap,
+            cleOrs = cleOrs,
+            capDegres = capDegres,
+            sensHoraire = sensHoraire,
+            pointsPassage = pointsPassage,
+            tracesDejaVues = tracesDejaVues,
+        )
+    }
+
+    internal suspend fun genererBoucleAvecFournisseurs(
+        depart: PointGps,
+        distanceCibleMetres: Double,
+        indexCap: Int = 0,
+        cleOrs: String = "",
+        capDegres: Double? = null,
+        sensHoraire: Boolean? = null,
+        pointsPassage: List<PointGps> = emptyList(),
+        tracesDejaVues: List<List<PointGps>> = emptyList(),
+        calculerOrsRoundTrip: suspend (PointGps, Double, Int, String) -> ParcoursBoucle = ::boucleOrs,
+        calculerOrs: suspend (List<WaypointRoutage>, String) -> ParcoursBoucle = ::itineraireOrs,
+        calculerValhalla: suspend (List<WaypointRoutage>) -> ParcoursBoucle = ::itineraireValhalla,
+        calculerOsrm: suspend (List<WaypointRoutage>) -> ParcoursBoucle = ::itineraireOsrm,
+    ): ParcoursBoucle {
+        if (!FiltreDeplacementGps.estPointValide(depart)) {
+            throw Erreur("Coordonnées de départ invalides.")
+        }
+        if (pointsPassage.size >= MAX_POINTS_ROUTAGE) {
+            throw Erreur("Maximum ${MAX_POINTS_ROUTAGE - 1} points de passage autorisés pour une boucle.")
+        }
+        if (pointsPassage.any { !FiltreDeplacementGps.estPointValide(it) }) {
+            throw Erreur("Coordonnées d'un point de passage invalides.")
+        }
+
         val cible = distanceCibleMetres.coerceIn(
             GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES,
             GenerateurWaypoints.DISTANCE_BOUCLE_MAX_METRES,
         )
-        val cap = capDegres ?: GenerateurWaypoints.capPourIndex(indexCap)
-        val horaire = sensHoraire ?: ((indexCap / 8) % 2 == 0)
-        val pilotageExplicite = capDegres != null || sensHoraire != null
+        val pilotageExplicite = capDegres != null || sensHoraire != null || pointsPassage.isNotEmpty()
 
-        // 1. OpenRouteService si clé fournie (waypoints dirigés si cap/sens imposés, sinon round_trip natif)
+        // 1. OpenRouteService si clé fournie (waypoints dirigés si cap/sens/points imposés, sinon round_trip natif)
         if (cleOrs.isNotBlank()) {
-            ensureActive()
+            currentCoroutineContext().ensureActive()
             try {
-                return@withContext if (pilotageExplicite) {
-                    boucleAjustee(depart, cible, cap, horaire) { waypoints ->
-                        itineraireOrs(waypoints, cleOrs)
+                return if (pilotageExplicite) {
+                    boucleSelectionnee(depart, cible, indexCap, capDegres, sensHoraire, pointsPassage, tracesDejaVues) { wps ->
+                        calculerOrs(wps, cleOrs)
                     }
                 } else {
-                    boucleOrs(depart, cible, seed = indexCap + 1, cle = cleOrs)
+                    boucleOrsSelectionnee(cible, indexCap, tracesDejaVues) { seed ->
+                        calculerOrsRoundTrip(depart, cible, seed, cleOrs)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -62,11 +114,11 @@ object RouteurBoucle {
             }
         }
 
-        // 2. Valhalla piéton (zéro clé) avec ajustement du facteur de détour si écart > 12 %
-        ensureActive()
+        // 2. Valhalla piéton (zéro clé) avec sélection multi-essais qualité et calibration de distance
+        currentCoroutineContext().ensureActive()
         try {
-            return@withContext boucleAjustee(depart, cible, cap, horaire) { waypoints ->
-                itineraireValhalla(waypoints)
+            return boucleSelectionnee(depart, cible, indexCap, capDegres, sensHoraire, pointsPassage, tracesDejaVues) { wps ->
+                calculerValhalla(wps)
             }
         } catch (e: CancellationException) {
             throw e
@@ -75,10 +127,10 @@ object RouteurBoucle {
         }
 
         // 3. OSRM piéton (zéro clé)
-        ensureActive()
+        currentCoroutineContext().ensureActive()
         try {
-            return@withContext boucleAjustee(depart, cible, cap, horaire) { waypoints ->
-                itineraireOsrm(waypoints)
+            return boucleSelectionnee(depart, cible, indexCap, capDegres, sensHoraire, pointsPassage, tracesDejaVues) { wps ->
+                calculerOsrm(wps)
             }
         } catch (e: CancellationException) {
             throw e
@@ -90,6 +142,79 @@ object RouteurBoucle {
             journaliserRepli("Génération de boucle", "OSRM", null, e)
             throw Erreur("Impossible de calculer la boucle (vérifie ta connexion internet).", e)
         }
+    }
+
+    /**
+     * Calcule un itinéraire piéton passant par tous les [points] dans l'ordre (jusqu'à [MAX_POINTS_ROUTAGE]),
+     * ouvert ou fermé en boucle ([fermerEnBoucle]), direct ou rallongé de [rallongeMetres] mètres.
+     *
+     * Les points posés par l'utilisateur utilisent un rayon serré (~25 m) pour suivre fidèlement
+     * les rues/chemins cliqués, tandis que les éventuels points de détour automatiques conservent
+     * un rayon large (120 m). Chaîne de repli : ORS → Valhalla → OSRM.
+     */
+    suspend fun calculerItinerairePoints(
+        points: List<PointGps>,
+        fermerEnBoucle: Boolean = false,
+        rallongeMetres: Int = 0,
+        variante: Int = 0,
+        cleOrs: String = "",
+        distanceDirecteMetres: Int? = null,
+    ): ParcoursBoucle = withContext(Dispatchers.IO) {
+        calculerItinerairePointsAvecFournisseurs(
+            points = points,
+            fermerEnBoucle = fermerEnBoucle,
+            rallongeMetres = rallongeMetres,
+            variante = variante,
+            cleOrs = cleOrs,
+            distanceDirecteMetres = distanceDirecteMetres,
+            calculerOrs = ::itineraireOrs,
+            calculerValhalla = ::itineraireValhalla,
+            calculerOsrm = ::itineraireOsrm,
+        )
+    }
+
+    internal suspend fun calculerItinerairePointsAvecFournisseurs(
+        points: List<PointGps>,
+        fermerEnBoucle: Boolean = false,
+        rallongeMetres: Int = 0,
+        variante: Int = 0,
+        cleOrs: String = "",
+        distanceDirecteMetres: Int? = null,
+        calculerOrs: suspend (List<WaypointRoutage>, String) -> ParcoursBoucle = ::itineraireOrs,
+        calculerValhalla: suspend (List<WaypointRoutage>) -> ParcoursBoucle = ::itineraireValhalla,
+        calculerOsrm: suspend (List<WaypointRoutage>) -> ParcoursBoucle = ::itineraireOsrm,
+    ): ParcoursBoucle {
+        if (points.size < 2) {
+            throw Erreur("Au moins 2 points sont nécessaires pour calculer un itinéraire.")
+        }
+        if (points.size > MAX_POINTS_ROUTAGE) {
+            throw Erreur("Maximum $MAX_POINTS_ROUTAGE points autorisés pour un itinéraire.")
+        }
+        if (points.any { !FiltreDeplacementGps.estPointValide(it) }) {
+            throw Erreur("Coordonnées d'itinéraire invalides.")
+        }
+        val rallonge = rallongeMetres.coerceAtLeast(0)
+
+        return executerAvecRepli(
+            operation = "Calcul d'itinéraire",
+            cleOrs = cleOrs,
+            messageErreur = "Impossible de calculer le trajet (vérifie ta connexion internet).",
+            executerOrs = {
+                itineraireMultiPointsAjuste(points, fermerEnBoucle, rallonge, variante, distanceDirecteMetres) { wps ->
+                    calculerOrs(wps, cleOrs)
+                }
+            },
+            executerValhalla = {
+                itineraireMultiPointsAjuste(points, fermerEnBoucle, rallonge, variante, distanceDirecteMetres) { wps ->
+                    calculerValhalla(wps)
+                }
+            },
+            executerOsrm = {
+                itineraireMultiPointsAjuste(points, fermerEnBoucle, rallonge, variante, distanceDirecteMetres) { wps ->
+                    calculerOsrm(wps)
+                }
+            },
+        )
     }
 
     /**
@@ -106,19 +231,14 @@ object RouteurBoucle {
         variante: Int = 0,
         cleOrs: String = "",
         distanceDirecteMetres: Int? = null,
-    ): ParcoursBoucle = withContext(Dispatchers.IO) {
-        calculerTrajetAvecFournisseurs(
-            depart = depart,
-            arrivee = arrivee,
-            rallongeMetres = rallongeMetres,
-            variante = variante,
-            cleOrs = cleOrs,
-            distanceDirecteMetres = distanceDirecteMetres,
-            calculerOrs = ::itineraireOrs,
-            calculerValhalla = ::itineraireValhalla,
-            calculerOsrm = ::itineraireOsrm,
-        )
-    }
+    ): ParcoursBoucle = calculerItinerairePoints(
+        points = listOf(depart, arrivee),
+        fermerEnBoucle = false,
+        rallongeMetres = rallongeMetres,
+        variante = variante,
+        cleOrs = cleOrs,
+        distanceDirecteMetres = distanceDirecteMetres,
+    )
 
     internal suspend fun calculerTrajetAvecFournisseurs(
         depart: PointGps,
@@ -134,50 +254,17 @@ object RouteurBoucle {
         if (!FiltreDeplacementGps.estPointValide(depart) || !FiltreDeplacementGps.estPointValide(arrivee)) {
             throw Erreur("Coordonnées de départ ou d'arrivée invalides.")
         }
-        val rallonge = rallongeMetres.coerceAtLeast(0)
-
-        // 1. OpenRouteService si clé renseignée
-        if (cleOrs.isNotBlank()) {
-            currentCoroutineContext().ensureActive()
-            try {
-                return trajetAjuste(depart, arrivee, rallonge, variante, distanceDirecteMetres) { waypoints ->
-                    calculerOrs(waypoints, cleOrs)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                journaliserRepli("Calcul de trajet", "OpenRouteService", "Valhalla", e)
-            }
-        }
-
-        // 2. Valhalla piéton (zéro clé)
-        currentCoroutineContext().ensureActive()
-        try {
-            return trajetAjuste(depart, arrivee, rallonge, variante, distanceDirecteMetres) { waypoints ->
-                calculerValhalla(waypoints)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            journaliserRepli("Calcul de trajet", "Valhalla", "OSRM", e)
-        }
-
-        // 3. OSRM piéton (zéro clé)
-        currentCoroutineContext().ensureActive()
-        try {
-            return trajetAjuste(depart, arrivee, rallonge, variante, distanceDirecteMetres) { waypoints ->
-                calculerOsrm(waypoints)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Erreur) {
-            journaliserRepli("Calcul de trajet", "OSRM", null, e)
-            val detail = e.message.orEmpty().takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-            throw Erreur("Impossible de calculer le trajet (vérifie ta connexion internet).$detail", e)
-        } catch (e: Exception) {
-            journaliserRepli("Calcul de trajet", "OSRM", null, e)
-            throw Erreur("Impossible de calculer le trajet (vérifie ta connexion internet).", e)
-        }
+        return calculerItinerairePointsAvecFournisseurs(
+            points = listOf(depart, arrivee),
+            fermerEnBoucle = false,
+            rallongeMetres = rallongeMetres,
+            variante = variante,
+            cleOrs = cleOrs,
+            distanceDirecteMetres = distanceDirecteMetres,
+            calculerOrs = { wps, cle -> calculerOrs(wps.map { it.point }, cle) },
+            calculerValhalla = { wps -> calculerValhalla(wps.map { it.point }) },
+            calculerOsrm = { wps -> calculerOsrm(wps.map { it.point }) },
+        )
     }
 
     /**
@@ -196,37 +283,111 @@ object RouteurBoucle {
             domicile = destination,
             distanceRestanteCibleMetres = distanceRestanteCibleMetres,
             capActuelDegres = capActuelDegres,
+        ).map { WaypointRoutage(it, manuel = false) }
+
+        executerAvecRepli(
+            operation = "Recalcul du retour",
+            cleOrs = cleOrs,
+            messageErreur = "Recalcul impossible hors réseau.",
+            separateurDetail = " : ",
+            executerOrs = { itineraireOrs(waypoints, cleOrs) },
+            executerValhalla = { itineraireValhalla(waypoints) },
+            executerOsrm = { itineraireOsrm(waypoints) },
         )
+    }
+
+    /**
+     * Recalcule un itinéraire depuis [position] pour rejoindre la suite de [parcoursActif] jusqu'à
+     * [destination] en échantillonnant les points restants devant le coureur, au lieu de couper
+     * en ligne droite vers la fin.
+     */
+    suspend fun recalculerSuiteParcours(
+        position: PointGps,
+        parcoursActif: ParcoursBoucle,
+        destination: PointGps,
+        avancementParcoursMetres: Double = 0.0,
+        cleOrs: String = "",
+    ): ParcoursBoucle = withContext(Dispatchers.IO) {
+        recalculerSuiteParcoursAvecFournisseurs(
+            position = position,
+            parcoursActif = parcoursActif,
+            destination = destination,
+            avancementParcoursMetres = avancementParcoursMetres,
+            cleOrs = cleOrs,
+        )
+    }
+
+    internal suspend fun recalculerSuiteParcoursAvecFournisseurs(
+        position: PointGps,
+        parcoursActif: ParcoursBoucle,
+        destination: PointGps,
+        avancementParcoursMetres: Double = 0.0,
+        cleOrs: String = "",
+        calculerOrs: suspend (List<WaypointRoutage>, String) -> ParcoursBoucle = ::itineraireOrs,
+        calculerValhalla: suspend (List<WaypointRoutage>) -> ParcoursBoucle = ::itineraireValhalla,
+        calculerOsrm: suspend (List<WaypointRoutage>) -> ParcoursBoucle = ::itineraireOsrm,
+    ): ParcoursBoucle {
+        if (!FiltreDeplacementGps.estPointValide(position) || !FiltreDeplacementGps.estPointValide(destination)) {
+            throw Erreur("Coordonnées de recalcul invalides.")
+        }
+        val waypoints = echantillonnerSuiteParcours(
+            position = position,
+            parcoursActif = parcoursActif,
+            destination = destination,
+            avancementMinMetres = avancementParcoursMetres,
+        ).map { WaypointRoutage(it, manuel = true) }
+
+        return executerAvecRepli(
+            operation = "Recalcul suite du parcours",
+            cleOrs = cleOrs,
+            messageErreur = "Recalcul impossible hors réseau.",
+            separateurDetail = " : ",
+            executerOrs = { calculerOrs(waypoints, cleOrs) },
+            executerValhalla = { calculerValhalla(waypoints) },
+            executerOsrm = { calculerOsrm(waypoints) },
+        )
+    }
+
+    private suspend fun executerAvecRepli(
+        operation: String,
+        cleOrs: String,
+        messageErreur: String,
+        separateurDetail: String = " ",
+        executerOrs: suspend () -> ParcoursBoucle,
+        executerValhalla: suspend () -> ParcoursBoucle,
+        executerOsrm: suspend () -> ParcoursBoucle,
+    ): ParcoursBoucle {
         if (cleOrs.isNotBlank()) {
-            ensureActive()
+            currentCoroutineContext().ensureActive()
             try {
-                return@withContext itineraireOrs(waypoints, cleOrs)
+                return executerOrs()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                journaliserRepli("Recalcul du retour", "OpenRouteService", "Valhalla", e)
+                journaliserRepli(operation, "OpenRouteService", "Valhalla", e)
             }
         }
-        ensureActive()
+        currentCoroutineContext().ensureActive()
         try {
-            return@withContext itineraireValhalla(waypoints)
+            return executerValhalla()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            journaliserRepli("Recalcul du retour", "Valhalla", "OSRM", e)
+            journaliserRepli(operation, "Valhalla", "OSRM", e)
         }
-        ensureActive()
+        currentCoroutineContext().ensureActive()
         try {
-            return@withContext itineraireOsrm(waypoints)
+            return executerOsrm()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Erreur) {
-            journaliserRepli("Recalcul du retour", "OSRM", null, e)
-            val detail = e.message.orEmpty().takeIf { it.isNotBlank() }?.let { " : $it" } ?: "."
-            throw Erreur("Recalcul impossible hors réseau$detail", e)
+            journaliserRepli(operation, "OSRM", null, e)
+            val base = messageErreur.removeSuffix(".")
+            val detail = e.message.orEmpty().takeIf { it.isNotBlank() }?.let { "$separateurDetail$it" } ?: "."
+            throw Erreur("$base$detail", e)
         } catch (e: Exception) {
-            journaliserRepli("Recalcul du retour", "OSRM", null, e)
-            throw Erreur("Recalcul impossible hors réseau.", e)
+            journaliserRepli(operation, "OSRM", null, e)
+            throw Erreur(messageErreur, e)
         }
     }
 
@@ -245,40 +406,215 @@ object RouteurBoucle {
     internal fun parserOrs(corps: String): ParcoursBoucle =
         parserReponseOrs(corps)
 
-    private suspend fun boucleAjustee(
+    private suspend fun boucleOrsSelectionnee(
+        cibleMetres: Double,
+        indexCap: Int,
+        tracesDejaVues: List<List<PointGps>>,
+        calculer: suspend (Int) -> ParcoursBoucle,
+    ): ParcoursBoucle {
+        var meilleur: ParcoursBoucle? = null
+        var evalMeilleur: EvaluationBoucle? = null
+        var derniereErreur: Exception? = null
+
+        for (essai in 0 until MAX_ESSAIS_QUALITE) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val candidat = calculer(indexCap + 1 + essai)
+                val eval = QualiteParcours.evaluerBoucle(
+                    points = candidat.points,
+                    distanceReelleMetres = candidat.distanceTotaleMetres.toDouble(),
+                    distanceCibleMetres = cibleMetres,
+                    tracesDejaVues = tracesDejaVues,
+                )
+                if (evalMeilleur == null || eval.score > evalMeilleur.score) {
+                    meilleur = candidat
+                    evalMeilleur = eval
+                }
+                if (estBoucleSatisfaisante(eval)) return candidat
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                derniereErreur = e
+                if (meilleur == null && essai == 0) break
+            }
+        }
+        return meilleur ?: throw (derniereErreur ?: Erreur("Impossible de calculer la boucle."))
+    }
+
+    private suspend fun boucleSelectionnee(
         depart: PointGps,
         cibleMetres: Double,
-        capDegres: Double,
-        sensHoraire: Boolean,
-        calculer: (List<PointGps>) -> ParcoursBoucle,
+        indexCap: Int,
+        capDegres: Double?,
+        sensHoraire: Boolean?,
+        pointsPassage: List<PointGps>,
+        tracesDejaVues: List<List<PointGps>>,
+        calculer: suspend (List<WaypointRoutage>) -> ParcoursBoucle,
     ): ParcoursBoucle {
-        var facteur = 1.32
-        var meilleur = calculer(GenerateurWaypoints.boucle(depart, cibleMetres, capDegres, facteur, sensHoraire))
-        val ratio = meilleur.distanceTotaleMetres / cibleMetres
-        if (ratio !in 0.88..1.12) {
+        if (pointsPassage.isNotEmpty()) {
+            return boucleAvecPointsSelectionnee(depart, pointsPassage, cibleMetres, indexCap, tracesDejaVues, calculer)
+        }
+
+        var meilleur: ParcoursBoucle? = null
+        var evalMeilleur: EvaluationBoucle? = null
+        var derniereErreur: Exception? = null
+
+        for (essai in 0 until MAX_ESSAIS_QUALITE) {
             currentCoroutineContext().ensureActive()
+            val idx = indexCap + essai
+            val cap = if (capDegres == null) {
+                GenerateurWaypoints.capPourIndex(idx)
+            } else {
+                val decalage = when (essai) {
+                    0 -> 0.0
+                    1 -> 18.0
+                    else -> -18.0
+                }
+                (capDegres + decalage + 360.0) % 360.0
+            }
+            val horaire = sensHoraire ?: (((idx / GenerateurWaypoints.NOMBRE_ORIENTATIONS) % 2) == 0)
+            val forme = GenerateurWaypoints.formePourIndex(idx)
+
+            try {
+                var facteur = FACTEUR_DETOUR_BOUCLE_DEFAUT
+                val wps1 = GenerateurWaypoints.boucle(depart, cibleMetres, cap, facteur, horaire, forme)
+                    .map { WaypointRoutage(it, manuel = false) }
+                var candidat = calculer(wps1)
+                var eval = QualiteParcours.evaluerBoucle(
+                    points = candidat.points,
+                    distanceReelleMetres = candidat.distanceTotaleMetres.toDouble(),
+                    distanceCibleMetres = cibleMetres,
+                    tracesDejaVues = tracesDejaVues,
+                )
+
+                // Si la géométrie est propre et nouvelle mais la distance dérive de > 12 %, on calibre le facteur.
+                if (eval.ecartRelatifDistance > SEUIL_ECART_DISTANCE_ACCEPTABLE &&
+                    eval.tauxAutoChevauchement <= SEUIL_AUTO_CHEVAUCHEMENT_ACCEPTABLE &&
+                    eval.tauxRecouvrement <= SEUIL_RECOUVREMENT_ACCEPTABLE
+                ) {
+                    currentCoroutineContext().ensureActive()
+                    val ratio = candidat.distanceTotaleMetres / cibleMetres
+                    facteur = (facteur * ratio).coerceIn(1.05, 2.2)
+                    val wps2 = GenerateurWaypoints.boucle(depart, cibleMetres, cap, facteur, horaire, forme)
+                        .map { WaypointRoutage(it, manuel = false) }
+                    val ajuste = calculer(wps2)
+                    val evalAjuste = QualiteParcours.evaluerBoucle(
+                        points = ajuste.points,
+                        distanceReelleMetres = ajuste.distanceTotaleMetres.toDouble(),
+                        distanceCibleMetres = cibleMetres,
+                        tracesDejaVues = tracesDejaVues,
+                    )
+                    if (evalAjuste.score > eval.score) {
+                        candidat = ajuste
+                        eval = evalAjuste
+                    }
+                }
+
+                if (evalMeilleur == null || eval.score > evalMeilleur.score) {
+                    meilleur = candidat
+                    evalMeilleur = eval
+                }
+                if (estBoucleSatisfaisante(eval)) return candidat
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                derniereErreur = e
+                if (meilleur == null && essai == 0) break
+            }
+        }
+        return meilleur ?: throw (derniereErreur ?: Erreur("Impossible de calculer la boucle."))
+    }
+
+    private suspend fun boucleAvecPointsSelectionnee(
+        depart: PointGps,
+        pointsPassage: List<PointGps>,
+        cibleMetres: Double,
+        varianteInitiale: Int,
+        tracesDejaVues: List<List<PointGps>>,
+        calculer: suspend (List<WaypointRoutage>) -> ParcoursBoucle,
+    ): ParcoursBoucle {
+        var facteur = FACTEUR_DETOUR_BOUCLE_DEFAUT
+        val wps1 = construireWaypointsBoucleAvecPoints(depart, pointsPassage, cibleMetres, varianteInitiale, facteur)
+        var meilleur = calculer(wps1)
+        var evalMeilleur = QualiteParcours.evaluerBoucle(
+            points = meilleur.points,
+            distanceReelleMetres = meilleur.distanceTotaleMetres.toDouble(),
+            distanceCibleMetres = cibleMetres,
+            tracesDejaVues = tracesDejaVues,
+        )
+
+        val aDetour = wps1.size > pointsPassage.size + 2
+        if (!aDetour) return meilleur
+
+        if (evalMeilleur.ecartRelatifDistance > SEUIL_ECART_DISTANCE_ACCEPTABLE) {
+            currentCoroutineContext().ensureActive()
+            val ratio = meilleur.distanceTotaleMetres / cibleMetres
             facteur = (facteur * ratio).coerceIn(1.05, 2.2)
-            val essai2 = calculer(GenerateurWaypoints.boucle(depart, cibleMetres, capDegres, facteur, sensHoraire))
-            if (abs(essai2.distanceTotaleMetres - cibleMetres) < abs(meilleur.distanceTotaleMetres - cibleMetres)) {
-                meilleur = essai2
+            try {
+                val wps2 = construireWaypointsBoucleAvecPoints(depart, pointsPassage, cibleMetres, varianteInitiale, facteur)
+                val essai2 = calculer(wps2)
+                val eval2 = QualiteParcours.evaluerBoucle(
+                    points = essai2.points,
+                    distanceReelleMetres = essai2.distanceTotaleMetres.toDouble(),
+                    distanceCibleMetres = cibleMetres,
+                    tracesDejaVues = tracesDejaVues,
+                )
+                if (eval2.score > evalMeilleur.score) {
+                    meilleur = essai2
+                    evalMeilleur = eval2
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Calibration de boucle avec points ignorée (${e::class.simpleName})")
+            }
+        }
+
+        if (!estBoucleSatisfaisante(evalMeilleur)) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val wpsAlt = construireWaypointsBoucleAvecPoints(depart, pointsPassage, cibleMetres, varianteInitiale + 1, facteur)
+                val essaiAlt = calculer(wpsAlt)
+                val evalAlt = QualiteParcours.evaluerBoucle(
+                    points = essaiAlt.points,
+                    distanceReelleMetres = essaiAlt.distanceTotaleMetres.toDouble(),
+                    distanceCibleMetres = cibleMetres,
+                    tracesDejaVues = tracesDejaVues,
+                )
+                if (evalAlt.score > evalMeilleur.score) {
+                    meilleur = essaiAlt
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Variante alternative de boucle avec points ignorée (${e::class.simpleName})")
             }
         }
         return meilleur
     }
 
-    private suspend fun trajetAjuste(
-        depart: PointGps,
-        arrivee: PointGps,
+    private suspend fun itineraireMultiPointsAjuste(
+        points: List<PointGps>,
+        fermerEnBoucle: Boolean,
         rallongeMetres: Int,
         variante: Int,
         distanceDirecteMetres: Int?,
-        calculer: suspend (List<PointGps>) -> ParcoursBoucle,
+        calculer: suspend (List<WaypointRoutage>) -> ParcoursBoucle,
     ): ParcoursBoucle {
         if (rallongeMetres <= 0) {
-            return calculer(GenerateurWaypoints.trajet(depart, arrivee))
+            return calculer(
+                construireWaypointsItineraire(
+                    points = points,
+                    fermerEnBoucle = fermerEnBoucle,
+                    distanceCibleMetres = null,
+                    variante = variante,
+                    facteurDetour = FACTEUR_DETOUR_TRAJET_DEFAUT,
+                ),
+            )
         }
 
-        val directeVolOiseau = GeometrieGps.distanceMetres(depart, arrivee)
+        val traceBase = if (fermerEnBoucle) points + points.first() else points
+        val directeVolOiseau = GeometrieGps.longueurTraceMetres(traceBase)
         val distanceBase = when {
             distanceDirecteMetres != null && distanceDirecteMetres > 0 -> distanceDirecteMetres.toDouble()
             directeVolOiseau < SEUIL_POINTS_CONFONDUS_METRES -> 0.0
@@ -294,13 +630,13 @@ object RouteurBoucle {
             FACTEUR_DETOUR_TRAJET_DEFAUT
         }
 
-        val waypoints1 = GenerateurWaypoints.trajet(depart, arrivee, cibleMetres, variante, facteur)
+        val waypoints1 = construireWaypointsItineraire(points, fermerEnBoucle, cibleMetres, variante, facteur)
         var meilleur = calculer(waypoints1)
         val ratio = meilleur.distanceTotaleMetres / cibleMetres
         if (ratio !in 0.88..1.12) {
             currentCoroutineContext().ensureActive()
             facteur = (facteur * ratio).coerceIn(1.05, 2.2)
-            val waypoints2 = GenerateurWaypoints.trajet(depart, arrivee, cibleMetres, variante, facteur)
+            val waypoints2 = construireWaypointsItineraire(points, fermerEnBoucle, cibleMetres, variante, facteur)
             val essai2 = calculer(waypoints2)
             if (abs(essai2.distanceTotaleMetres - cibleMetres) < abs(meilleur.distanceTotaleMetres - cibleMetres)) {
                 meilleur = essai2
