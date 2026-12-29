@@ -6,10 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import fr.fractio.FractioAppli
 import fr.fractio.core.FiltreDeplacementGps
+import fr.fractio.core.GenerateurSeancesPourTrace
 import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
+import fr.fractio.core.OptionsDosageTrace
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
+import fr.fractio.core.ProfilVitesses
+import fr.fractio.core.PropositionSeanceTrace
 import fr.fractio.gps.CapteurGps
 import fr.fractio.gps.GeocodeurOsm
 import fr.fractio.gps.LieuOsm
@@ -52,11 +56,13 @@ class TrajetGpsViewModel(
 ) : ViewModel() {
 
     private val domicileInitial = appli.reglages.domicile.value
+    private val profilInitial = appli.reglages.profilVitesses.value
 
     private val _etat = MutableStateFlow(
         EtatTrajetGps(
             permissionGps = permissionInitiale,
             domicile = domicileInitial,
+            profilVitesses = profilInitial,
             champActif = if (permissionInitiale || domicileInitial != null) {
                 ChampTrajet.DESTINATION
             } else {
@@ -90,6 +96,20 @@ class TrajetGpsViewModel(
                         )
                     } else {
                         courant.copy(domicile = dom)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            appli.reglages.profilVitesses.collect { profil ->
+                _etat.update { courant ->
+                    if (courant.profilVitesses == profil) {
+                        courant
+                    } else {
+                        courant.copy(
+                            profilVitesses = profil,
+                            propositions = genererPropositionsSiPret(courant.parcours, profil, courant.optionsDosage),
+                        )
                     }
                 }
             }
@@ -133,9 +153,11 @@ class TrajetGpsViewModel(
         annulerCalculTrajet()
         _etat.update { courant ->
             val base = courant.copy(
+                etape = EtapeTrajetGps.TRACE,
                 champActif = champ,
                 etatRecherche = EtatRechercheAdresse.Inactive,
                 parcours = null,
+                propositions = emptyList(),
                 distanceDirecteMetres = null,
                 rallongeMetres = 0,
                 varianteDetour = 0,
@@ -254,6 +276,7 @@ class TrajetGpsViewModel(
         }
         _etat.update {
             it.copy(
+                etape = EtapeTrajetGps.TRACE,
                 depart = nouveauDepart,
                 destination = nouvelleDestination,
                 texteDepart = courant.texteDestination,
@@ -261,6 +284,7 @@ class TrajetGpsViewModel(
                 champActif = nouveauChamp,
                 etatRecherche = EtatRechercheAdresse.Inactive,
                 parcours = null,
+                propositions = emptyList(),
                 distanceDirecteMetres = null,
                 rallongeMetres = 0,
                 varianteDetour = 0,
@@ -306,6 +330,72 @@ class TrajetGpsViewModel(
     fun reessayerCalculTrajet() {
         if (!_etat.value.pretPourCalcul) return
         calculerTrajet(delaiMs = 0L)
+    }
+
+    /** Passe à l'étape 2 (propositions de séances calibrées sur la trace choisie). */
+    fun ouvrirPropositions() {
+        val courant = _etat.value
+        val parcours = courant.parcours ?: return
+        if (!courant.peutContinuerVersPropositions) return
+        val propositions = courant.propositions.ifEmpty {
+            genererPropositionsSiPret(parcours, courant.profilVitesses, courant.optionsDosage)
+        }
+        _etat.update {
+            it.copy(
+                etape = EtapeTrajetGps.PROPOSITIONS,
+                propositions = propositions,
+            )
+        }
+    }
+
+    /** Revient à l'étape 1 (trace et rallonge) en conservant les choix courants. */
+    fun revenirAuTrajet() {
+        if (_etat.value.etape == EtapeTrajetGps.TRACE) return
+        _etat.update { it.copy(etape = EtapeTrajetGps.TRACE) }
+    }
+
+    /** Active ou désactive l'option de dosage « + de marche » et régénère instantanément les propositions. */
+    fun basculerPlusDeMarche() {
+        mettreAJourDosage { it.copy(plusDeMarche = !it.plusDeMarche) }
+    }
+
+    /** Active ou désactive l'option de dosage « + de footing » et régénère instantanément les propositions. */
+    fun basculerPlusDeFooting() {
+        mettreAJourDosage { it.copy(plusDeFooting = !it.plusDeFooting) }
+    }
+
+    /** Active ou désactive l'option de dosage « + de blocs » et régénère instantanément les propositions. */
+    fun basculerPlusDeBlocs() {
+        mettreAJourDosage { it.copy(plusDeBlocs = !it.plusDeBlocs) }
+    }
+
+    /** Remet les options de dosage à zéro et régénère les propositions calibrées sur la trace. */
+    fun reinitialiserDosage() {
+        if (_etat.value.optionsDosage.estNeutre) return
+        mettreAJourDosage { OptionsDosageTrace() }
+    }
+
+    private fun mettreAJourDosage(transformation: (OptionsDosageTrace) -> OptionsDosageTrace) {
+        _etat.update { courant ->
+            val nouvellesOptions = transformation(courant.optionsDosage)
+            courant.copy(
+                optionsDosage = nouvellesOptions,
+                propositions = genererPropositionsSiPret(courant.parcours, courant.profilVitesses, nouvellesOptions),
+            )
+        }
+    }
+
+    private fun genererPropositionsSiPret(
+        parcours: ParcoursBoucle?,
+        profil: ProfilVitesses,
+        options: OptionsDosageTrace,
+    ): List<PropositionSeanceTrace> {
+        val distance = parcours?.distanceTotaleMetres ?: return emptyList()
+        return GenerateurSeancesPourTrace.generer(
+            distanceMetres = distance,
+            profilVitesses = profil,
+            options = options,
+        )
     }
 
     private fun initialiserDepart() {
@@ -448,6 +538,7 @@ class TrajetGpsViewModel(
             _etat.update {
                 it.copy(
                     parcours = null,
+                    propositions = emptyList(),
                     distanceDirecteMetres = 0,
                     calculTrajetEnCours = false,
                     messageChargementTrajet = null,
@@ -491,6 +582,7 @@ class TrajetGpsViewModel(
                     _etat.update { c ->
                         c.copy(
                             parcours = resultat,
+                            propositions = genererPropositionsSiPret(resultat, c.profilVitesses, c.optionsDosage),
                             distanceDirecteMetres = if (rallonge == 0) {
                                 resultat.distanceTotaleMetres
                             } else {
@@ -507,6 +599,7 @@ class TrajetGpsViewModel(
                     _etat.update {
                         it.copy(
                             parcours = null,
+                            propositions = emptyList(),
                             erreurTrajet = e.message ?: "Impossible de calculer ce trajet piéton.",
                         )
                     }

@@ -6,11 +6,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,17 +37,22 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import fr.fractio.appli
+import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.Seance
 import fr.fractio.gps.CapteurGps
 
 /**
- * Écran « Partir d'un trajet GPS » (étape 1 : choix du Départ, de la Destination,
- * prévisualisation sur la carte et rallonge optionnelle ±500 m).
+ * Écran « Partir d'un trajet GPS » en deux étapes :
+ * 1. choix du Départ, de la Destination, prévisualisation sur la carte et rallonge optionnelle ±500 m ;
+ * 2. 4 propositions de séances calibrées sur la trace avec dosage interactif, lancement guidé ou édition.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EcranTrajetGps(
     ouverture: Int = 0,
     onRetour: () -> Unit,
+    onLancer: (Seance, ParcoursBoucle) -> Unit = { _, _ -> },
+    onPersonnaliser: (Seance) -> Unit = {},
     vm: TrajetGpsViewModel? = null,
 ) {
     val context = LocalContext.current
@@ -70,7 +81,15 @@ fun EcranTrajetGps(
         )
     }
 
-    BackHandler(onBack = onRetour)
+    val gererRetour: () -> Unit = {
+        if (etat.etape == EtapeTrajetGps.PROPOSITIONS) {
+            viewModel.revenirAuTrajet()
+        } else {
+            onRetour()
+        }
+    }
+
+    BackHandler(onBack = gererRetour)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -79,9 +98,20 @@ fun EcranTrajetGps(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 title = {
                     Column {
-                        Text("Partir d'un trajet GPS", maxLines = 1)
                         Text(
-                            "Choisis ton parcours de départ à destination",
+                            if (etat.etape == EtapeTrajetGps.PROPOSITIONS) {
+                                "Séances pour ton trajet"
+                            } else {
+                                "Partir d'un trajet GPS"
+                            },
+                            maxLines = 1,
+                        )
+                        Text(
+                            if (etat.etape == EtapeTrajetGps.PROPOSITIONS) {
+                                "4 propositions calibrées sur ta trace"
+                            } else {
+                                "Choisis ton parcours de départ à destination"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = Washi.sumiDoux,
                             maxLines = 1,
@@ -89,53 +119,87 @@ fun EcranTrajetGps(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onRetour) {
+                    IconButton(onClick = gererRetour) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour")
                     }
                 },
             )
         },
     ) { marges ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(marges)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            PanneauSaisieTrajet(
-                etat = etat,
-                onSelectionnerChamp = viewModel::selectionnerChampActif,
-                onModifierTexte = viewModel::modifierTexte,
-                onEffacerChamp = viewModel::effacerChamp,
-                onInverser = viewModel::inverserDepartDestination,
-                onMaPosition = {
-                    if (etat.permissionGps) {
-                        viewModel.utiliserMaPosition(etat.champActif)
-                    } else {
-                        lancerDemandeGps(etat.champActif)
+        when (etat.etape) {
+            EtapeTrajetGps.TRACE -> {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(marges)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PanneauSaisieTrajet(
+                        etat = etat,
+                        onSelectionnerChamp = viewModel::selectionnerChampActif,
+                        onModifierTexte = viewModel::modifierTexte,
+                        onEffacerChamp = viewModel::effacerChamp,
+                        onInverser = viewModel::inverserDepartDestination,
+                        onMaPosition = {
+                            if (etat.permissionGps) {
+                                viewModel.utiliserMaPosition(etat.champActif)
+                            } else {
+                                lancerDemandeGps(etat.champActif)
+                            }
+                        },
+                        onDomicile = { viewModel.utiliserDomicile(etat.champActif) },
+                        onSelectionnerLieu = viewModel::selectionnerLieu,
+                        onRelancerRecherche = viewModel::relancerRecherche,
+                    )
+
+                    ZoneCarteTrajet(
+                        etat = etat,
+                        afficherCarteSansGps = afficherCarteSansGps,
+                        onAfficherCarteSansGps = { afficherCarteSansGps = true },
+                        onDemanderGps = { lancerDemandeGps(null) },
+                        onAppuiCarte = viewModel::poserPointSurCarte,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+
+                    PanneauResultatEtRallonge(
+                        etat = etat,
+                        onAjusterRallonge = viewModel::ajusterRallonge,
+                        onAutreDetour = viewModel::autreDetour,
+                        onReessayer = viewModel::reessayerCalculTrajet,
+                    )
+
+                    if (etat.parcours != null) {
+                        Button(
+                            onClick = viewModel::ouvrirPropositions,
+                            enabled = etat.peutContinuerVersPropositions,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Washi.sumi,
+                                contentColor = Washi.papier,
+                            ),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                        ) {
+                            Text("Voir les 4 séances", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.width(8.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
+                        }
                     }
-                },
-                onDomicile = { viewModel.utiliserDomicile(etat.champActif) },
-                onSelectionnerLieu = viewModel::selectionnerLieu,
-                onRelancerRecherche = viewModel::relancerRecherche,
-            )
+                }
+            }
 
-            ZoneCarteTrajet(
-                etat = etat,
-                afficherCarteSansGps = afficherCarteSansGps,
-                onAfficherCarteSansGps = { afficherCarteSansGps = true },
-                onDemanderGps = { lancerDemandeGps(null) },
-                onAppuiCarte = viewModel::poserPointSurCarte,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
-
-            PanneauResultatEtRallonge(
-                etat = etat,
-                onAjusterRallonge = viewModel::ajusterRallonge,
-                onAutreDetour = viewModel::autreDetour,
-                onReessayer = viewModel::reessayerCalculTrajet,
-            )
+            EtapeTrajetGps.PROPOSITIONS -> {
+                ContenuPropositionsTrajet(
+                    etat = etat,
+                    onModifierTrajet = viewModel::revenirAuTrajet,
+                    onBasculerPlusDeMarche = viewModel::basculerPlusDeMarche,
+                    onBasculerPlusDeFooting = viewModel::basculerPlusDeFooting,
+                    onBasculerPlusDeBlocs = viewModel::basculerPlusDeBlocs,
+                    onReinitialiserDosage = viewModel::reinitialiserDosage,
+                    onLancer = onLancer,
+                    onPersonnaliser = onPersonnaliser,
+                    modifier = Modifier.padding(marges),
+                )
+            }
         }
     }
 }

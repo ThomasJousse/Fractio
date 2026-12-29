@@ -129,6 +129,13 @@ private fun AppFractio() {
 
     // Lancement effectif (avec ou sans parcours GPS) : ne demande que les autorisations manquantes.
     var idADemarrer by rememberSaveable { mutableStateOf<String?>(null) }
+    val fermerPreparationSortie: () -> Unit = {
+        when (val d = destination) {
+            is Destination.DepartBoucle -> destination = d.retour
+            is Destination.TrajetGps -> destination = Destination.Onglets(Onglet.SEANCES)
+            else -> Unit
+        }
+    }
     val autorisations = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resultats ->
         val parcours = reglages.parcoursADemarrer
         reglages.parcoursADemarrer = null
@@ -142,12 +149,12 @@ private fun AppFractio() {
         }
         idADemarrer?.let { SortieService.demarrer(context, it, parcoursAutorise) }
         idADemarrer = null
-        (destination as? Destination.DepartBoucle)?.let { destination = it.retour }
+        fermerPreparationSortie()
     }
     val lancerSortie: (Seance, ParcoursBoucle?) -> Unit = { s, parcours ->
         val manquantes = autorisationsSortie(avecGps = parcours != null).filterNot { autorisee(context, it) }
         if (manquantes.isEmpty()) {
-            (destination as? Destination.DepartBoucle)?.let { destination = it.retour }
+            fermerPreparationSortie()
             SortieService.demarrer(context, s.id, parcours)
         } else if (idADemarrer == null) {
             idADemarrer = s.id
@@ -234,6 +241,11 @@ private fun AppFractio() {
         is Destination.TrajetGps -> EcranTrajetGps(
             ouverture = dest.ouverture,
             onRetour = { destination = Destination.Onglets(Onglet.SEANCES) },
+            onLancer = { seance, parcours ->
+                depot.enregistrerTemporaire(seance)
+                lancerSortie(seance, parcours)
+            },
+            onPersonnaliser = personnaliser,
         )
         is Destination.Editeur -> EcranEditeur(
             seanceId = dest.seanceId,

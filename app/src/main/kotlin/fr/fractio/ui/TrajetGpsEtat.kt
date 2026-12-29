@@ -1,9 +1,18 @@
 package fr.fractio.ui
 
 import fr.fractio.core.GenerateurWaypoints
+import fr.fractio.core.OptionsDosageTrace
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
+import fr.fractio.core.ProfilVitesses
+import fr.fractio.core.PropositionSeanceTrace
 import fr.fractio.gps.LieuOsm
+
+/** Étapes du flux « Partir d'un trajet GPS ». */
+enum class EtapeTrajetGps {
+    TRACE,
+    PROPOSITIONS,
+}
 
 /** Champ de point actif pour la saisie d'adresse, les raccourcis et l'appui sur la carte. */
 enum class ChampTrajet(val libelle: String) {
@@ -46,13 +55,15 @@ sealed interface EtatRechercheAdresse {
     data class Erreur(val message: String) : EtatRechercheAdresse
 }
 
-/** État complet de l'étape 1 du flux « Partir d'un trajet GPS » (Départ, Destination, carte, rallonge). */
+/** État complet du flux « Partir d'un trajet GPS » (étape 1 : trace et rallonge, étape 2 : propositions calibrées). */
 data class EtatTrajetGps(
+    val etape: EtapeTrajetGps = EtapeTrajetGps.TRACE,
     val permissionGps: Boolean = false,
     val positionGps: PointGps? = null,
     val rechercheGpsEnCours: Boolean = false,
     val erreurGps: String? = null,
     val domicile: PointGps? = null,
+    val profilVitesses: ProfilVitesses = ProfilVitesses(),
     val depart: PointTrajet? = null,
     val destination: PointTrajet? = null,
     val texteDepart: String = "",
@@ -66,9 +77,14 @@ data class EtatTrajetGps(
     val calculTrajetEnCours: Boolean = false,
     val messageChargementTrajet: String? = null,
     val erreurTrajet: String? = null,
+    val optionsDosage: OptionsDosageTrace = OptionsDosageTrace(),
+    val propositions: List<PropositionSeanceTrace> = emptyList(),
 ) {
     val pretPourCalcul: Boolean
         get() = depart != null && destination != null
+
+    val peutContinuerVersPropositions: Boolean
+        get() = parcours != null && !calculTrajetEnCours && erreurTrajet == null
 
     val distanceActuelleMetres: Int?
         get() = parcours?.distanceTotaleMetres

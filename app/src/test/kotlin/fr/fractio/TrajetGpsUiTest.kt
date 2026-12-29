@@ -1,26 +1,40 @@
 package fr.fractio
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
+import fr.fractio.core.ProfilVitesses
+import fr.fractio.core.Seance
 import fr.fractio.gps.LieuOsm
+import fr.fractio.ui.EcranEditeur
 import fr.fractio.ui.EcranSeances
 import fr.fractio.ui.EcranTrajetGps
 import fr.fractio.ui.ThemeFractio
 import fr.fractio.ui.TrajetGpsViewModel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -44,6 +58,7 @@ class TrajetGpsUiTest {
     @Before
     fun reinitialiser() {
         appli.reglages.enregistrerDomicile(null)
+        appli.reglages.appliquerProfilVitesses(ProfilVitesses())
     }
 
     private fun attendreTexte(texte: String, sousChaine: Boolean = false) {
@@ -194,5 +209,136 @@ class TrajetGpsUiTest {
         echecRoute = false
         compose.onNodeWithText("Réessayer").performClick()
         attendreTexte("Trajet de 2,1 km")
+    }
+
+    @Test
+    fun `parcours complet choix de trace, 4 propositions, dosage, detail, lancement et edition`() {
+        val lieu = LieuOsm("Parc des Buttes-Chaumont", "75019 Paris", buttesChaumont)
+        val vm = TrajetGpsViewModel(
+            appli = appli,
+            permissionInitiale = true,
+            debounceRechercheMs = 0L,
+            debounceRallongeMs = 0L,
+            lirePositionGps = { paris },
+            rechercherAdresse = { _, _ -> listOf(lieu) },
+            calculerTrajetRouteur = { req ->
+                val base = req.distanceDirecteMetres ?: 4_000
+                ParcoursBoucle(
+                    depart = req.depart,
+                    points = listOf(req.depart, req.arrivee),
+                    instructions = emptyList(),
+                    distanceTotaleMetres = base + req.rallongeMetres,
+                    source = "Test",
+                )
+            },
+        )
+
+        var seanceLancee: Seance? = null
+        var parcoursLance: ParcoursBoucle? = null
+        var seanceEditeeId by mutableStateOf<String?>(null)
+
+        compose.setContent {
+            ThemeFractio {
+                val idEditeur = seanceEditeeId
+                if (idEditeur != null) {
+                    EcranEditeur(
+                        seanceId = idEditeur,
+                        ouverture = 1,
+                        onRetour = { seanceEditeeId = null },
+                        onDemarrer = {},
+                    )
+                } else {
+                    EcranTrajetGps(
+                        onRetour = {},
+                        onLancer = { s, p ->
+                            appli.depot.enregistrerTemporaire(s)
+                            seanceLancee = s
+                            parcoursLance = p
+                        },
+                        onPersonnaliser = { s ->
+                            val copie = runBlocking { appli.depot.copierDepuisCatalogue(s) }
+                            seanceEditeeId = copie.id
+                        },
+                        vm = vm,
+                    )
+                }
+            }
+        }
+
+        // 1. Étape 1 : choix de la trace GPS
+        attendreTexte("Ma position")
+        compose.onNodeWithText("Destination").performClick()
+        compose.onNodeWithText("Destination").performTextInput("Buttes")
+        attendreTexte("Parc des Buttes-Chaumont")
+        compose.onNodeWithText("Parc des Buttes-Chaumont").performClick()
+        attendreTexte("Trajet de 4,0 km")
+
+        // Passage à l'étape 2
+        compose.onNodeWithText("Voir les 4 séances").assertIsDisplayed().assertIsEnabled().performClick()
+        attendreTexte("Séances pour ton trajet")
+        compose.onNodeWithText("Trace choisie : 4,0 km", useUnmergedTree = true).assertIsDisplayed()
+
+        // 2. Les 4 styles sont proposés dans la liste
+        val liste = compose.onNode(hasScrollToNodeAction())
+        for (titre in listOf("Alternance douce", "Endurance continue", "Fractionné rythmé", "Fartlek & variations")) {
+            liste.performScrollToNode(hasText(titre))
+            compose.onNodeWithText(titre, useUnmergedTree = true).assertIsDisplayed()
+        }
+
+        // Retour en haut pour tester le dosage interactif
+        liste.performScrollToNode(hasText("Dosage de séance"))
+        assertTrue(
+            compose.onAllNodesWithText("Réinitialiser", useUnmergedTree = true).fetchSemanticsNodes().isEmpty(),
+        )
+
+        compose.onNodeWithText("+ de marche").assertHeightIsAtLeast(48.dp).performClick()
+        attendreTexte("Réinitialiser")
+        attendreTexte("Dosage ajusté : + de marche", sousChaine = true)
+
+        compose.onNodeWithText("+ de blocs").assertHeightIsAtLeast(48.dp).performClick()
+        attendreTexte("+ de marche, + de blocs", sousChaine = true)
+
+        compose.onNodeWithText("Réinitialiser").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Réinitialiser", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        }
+
+        // 3. Déplier le détail Échauffement / Corps / Retour au calme d'une proposition
+        liste.performScrollToNode(hasText("Alternance douce"))
+        compose.onAllNodesWithText("Voir les étapes", substring = true, useUnmergedTree = true).onFirst().performClick()
+        attendreTexte("Masquer le détail")
+        attendreTexte("Échauffement ·", sousChaine = true)
+        attendreTexte("Corps ·", sousChaine = true)
+        attendreTexte("Retour au calme ·", sousChaine = true)
+
+        // 4. Lancement direct de la sortie guidée + enregistrement temporaire retrouvable par Depot
+        liste.performScrollToNode(hasContentDescription("Démarrer Alternance douce"))
+        compose.onNodeWithContentDescription("Démarrer Alternance douce")
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        val lancee = seanceLancee
+        assertNotNull(lancee)
+        assertEquals(4_000, parcoursLance?.distanceTotaleMetres)
+        val depuisDepot = runBlocking { appli.depot.seance(lancee!!.id) }
+        assertEquals(lancee, depuisDepot)
+
+        // 5. Retour vers l'étape 1 via « Modifier » puis retour vers l'étape 2
+        liste.performScrollToNode(hasText("Modifier"))
+        compose.onNodeWithText("Modifier").performClick()
+        attendreTexte("Trajet de 4,0 km")
+        compose.onNodeWithText("Voir les 4 séances").performClick()
+        attendreTexte("Séances pour ton trajet")
+
+        // 6. Personnaliser ouvre la séance copiée dans EcranEditeur
+        val liste2 = compose.onNode(hasScrollToNodeAction())
+        liste2.performScrollToNode(hasContentDescription("Personnaliser Endurance continue"))
+        compose.onNodeWithContentDescription("Personnaliser Endurance continue")
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        attendreTexte("Endurance continue · 4,0 km")
+        attendreTexte("Échauffement")
+        attendreTexte("Retour au calme")
     }
 }

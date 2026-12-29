@@ -78,6 +78,18 @@ _Avoid_: Allure cible, barème
 Un parcours piéton optionnel partant et revenant au point de départ (ou au domicile), dimensionné d'après la séance et guidé à la voix. Les étapes restent strictement définies en durée.
 _Avoid_: Étape en distance, tracé obligatoire
 
+**Trajet GPS**:
+Un parcours piéton point A → point B choisi avant la séance (par recherche d'adresse ou appui sur la carte), à partir duquel Fractio propose 4 séances calibrées sur la distance du tracé et guidées vers la destination.
+_Avoid_: Itinéraire libre, route
+
+**Rallonge**:
+La distance supplémentaire ajoutée par pas de 500 m à un trajet GPS direct via un détour latéral, sans jamais descendre sous le trajet direct.
+_Avoid_: Bonus distance, extension
+
+**Dosage de séance**:
+Les options cumulables (`+ de marche`, `+ de footing`, `+ de blocs`) permettant d'ajuster instantanément les 4 séances proposées pour un trajet GPS tout en restant calé sur sa distance.
+_Avoid_: Filtres de séance, difficulté
+
 **Cap**:
 L'orientation cardinale choisie (Nord, Est, Sud, Ouest) ou variée automatiquement pour tracer une boucle GPS.
 _Avoid_: Direction, azimut

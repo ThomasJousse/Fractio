@@ -3,12 +3,18 @@ package fr.fractio
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import fr.fractio.core.Allure
 import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
+import fr.fractio.core.OptionsDosageTrace
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
+import fr.fractio.core.ProfilVitesses
+import fr.fractio.core.StyleSeanceTrace
+import fr.fractio.core.miseAPlat
 import fr.fractio.gps.LieuOsm
 import fr.fractio.ui.ChampTrajet
+import fr.fractio.ui.EtapeTrajetGps
 import fr.fractio.ui.EtatRechercheAdresse
 import fr.fractio.ui.OriginePoint
 import fr.fractio.ui.RequeteTrajet
@@ -41,6 +47,7 @@ class TrajetGpsViewModelTest {
     @Before
     fun reinitialiserDomicile() {
         appli.reglages.enregistrerDomicile(null)
+        appli.reglages.appliquerProfilVitesses(ProfilVitesses())
     }
 
     private fun attendreCondition(maxMs: Long = 5_000L, condition: () -> Boolean) {
@@ -323,5 +330,77 @@ class TrajetGpsViewModelTest {
         vm.ajusterRallonge(+GenerateurWaypoints.PAS_RALLONGE_TRAJET_METRES)
         attendreCondition { vm.etat.value.parcours != null }
         assertEquals(600, vm.etat.value.distanceActuelleMetres)
+    }
+
+    @Test
+    fun `etape 2 genere 4 propositions calibrees, reagit au dosage et au profil de vitesses`() {
+        val vm = TrajetGpsViewModel(
+            appli = appli,
+            permissionInitiale = true,
+            debounceRechercheMs = 0L,
+            debounceRallongeMs = 0L,
+            lirePositionGps = { paris },
+            rechercherAdresse = { _, _ -> emptyList() },
+            calculerTrajetRouteur = { req -> parcoursFactice(req, 4_500) },
+        )
+        attendreCondition { vm.etat.value.depart != null }
+
+        // Impossible d'ouvrir l'étape 2 avant d'avoir un parcours calculé
+        vm.ouvrirPropositions()
+        assertEquals(EtapeTrajetGps.TRACE, vm.etat.value.etape)
+        assertTrue(vm.etat.value.propositions.isEmpty())
+
+        // Une fois le parcours calculé, les 4 propositions sont prêtes
+        vm.poserPointSurCarte(buttesChaumont)
+        attendreCondition { vm.etat.value.parcours != null }
+        assertEquals(4, vm.etat.value.propositions.size)
+        assertEquals(StyleSeanceTrace.entries, vm.etat.value.propositions.map { it.style })
+        assertTrue(vm.etat.value.peutContinuerVersPropositions)
+
+        vm.ouvrirPropositions()
+        assertEquals(EtapeTrajetGps.PROPOSITIONS, vm.etat.value.etape)
+
+        val base = vm.etat.value.propositions
+        val marcheBase = base.first { it.style == StyleSeanceTrace.ALTERNANCE_DOUCE }
+            .seance.miseAPlat().filter { it.allure == Allure.MARCHE }.sumOf { it.dureeSecondes }
+        val enduranceBase = base.first { it.style == StyleSeanceTrace.ENDURANCE_CONTINUE }
+
+        // + de marche augmente le temps de marche tout en gardant la distance calibrée
+        vm.basculerPlusDeMarche()
+        assertTrue(vm.etat.value.optionsDosage.plusDeMarche)
+        val avecMarche = vm.etat.value.propositions.first { it.style == StyleSeanceTrace.ALTERNANCE_DOUCE }
+        val marcheApres = avecMarche.seance.miseAPlat().filter { it.allure == Allure.MARCHE }.sumOf { it.dureeSecondes }
+        assertTrue("Attendu plus de marche ($marcheApres > $marcheBase)", marcheApres > marcheBase)
+        assertTrue(kotlin.math.abs(avecMarche.distanceEstimeeMetres - 4_500) <= 600)
+
+        // + de footing et + de blocs cumulables
+        vm.basculerPlusDeFooting()
+        vm.basculerPlusDeBlocs()
+        assertEquals(
+            OptionsDosageTrace(plusDeMarche = true, plusDeFooting = true, plusDeBlocs = true),
+            vm.etat.value.optionsDosage,
+        )
+        val enduranceAvecBlocs = vm.etat.value.propositions.first { it.style == StyleSeanceTrace.ENDURANCE_CONTINUE }
+        assertTrue(enduranceAvecBlocs.seance.nombreEtapesJouees > enduranceBase.seance.nombreEtapesJouees)
+
+        // Réinitialiser restaure les propositions neutres
+        vm.reinitialiserDosage()
+        assertTrue(vm.etat.value.optionsDosage.estNeutre)
+        assertEquals(
+            base.map { it.dureeSecondes },
+            vm.etat.value.propositions.map { it.dureeSecondes },
+        )
+
+        // Un profil de vitesses plus rapide raccourcit la durée pour la même distance
+        val dureeAvantProfil = vm.etat.value.propositions.first { it.style == StyleSeanceTrace.ENDURANCE_CONTINUE }.dureeSecondes
+        appli.reglages.appliquerProfilVitesses(ProfilVitesses().avecVitesse(Allure.FOOTING, 12.0))
+        attendreCondition {
+            vm.etat.value.propositions.first { it.style == StyleSeanceTrace.ENDURANCE_CONTINUE }.dureeSecondes < dureeAvantProfil
+        }
+
+        // Retour vers l'étape 1 en conservant le trajet calculé
+        vm.revenirAuTrajet()
+        assertEquals(EtapeTrajetGps.TRACE, vm.etat.value.etape)
+        assertEquals(4_500, vm.etat.value.distanceActuelleMetres)
     }
 }
