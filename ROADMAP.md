@@ -7,11 +7,11 @@
 - [x] Couvrir toute la nouvelle logique métier par des tests unitaires complets dans `:core` (cas normaux, courtes et longues distances, différents profils de vitesses, effets de chaque option de dosage, bornes métier) et vérifier `:core:detekt :core:test`.
 
 ## Lot 2 — Routage A→B, recherche d'adresses OSM, carte et guidage vers destination
-- [ ] Ajouter dans `RouteurBoucle` le calcul d'itinéraire piéton point A → point B avec rallonge de distance optionnelle et variante de détour (ORS si clé → Valhalla piéton → OSRM piéton, avec ajustement du facteur de détour quand rallonge > 0).
-- [ ] Créer `GeocodeurOsm` dans `app/gps/` pour rechercher gratuitement une adresse ou un lieu (Photon OpenStreetMap avec repli Nominatim, timeouts explicites, taille de réponse bornée, validation stricte des entrées/sorties, User-Agent `Fractio-Android`).
-- [ ] Adapter `ControleurCarte` et `CarteBoucle` pour afficher un marqueur Départ et un marqueur Arrivée distincts lorsque la trace n'est pas une boucle fermée, et supporter un rappel d'appui sur la carte pour poser un point.
-- [ ] Adapter `SortieReprise` et `SortieGpsControleur` afin que la cible de recalcul hors-parcours et d'ajustement de fin de parcours utilise la vraie destination (`parcours.arrivee`) tout en préservant à l'identique le comportement des boucles existantes.
-- [ ] Ajouter des tests unitaires/Robolectric dans `:app` (parseurs géocodage, routage A→B, marqueur arrivée distinct, recalcul vers la vraie destination) et vérifier le build, detekt et les tests.
+- [x] Ajouter dans `RouteurBoucle` le calcul d'itinéraire piéton point A → point B avec rallonge de distance optionnelle et variante de détour (ORS si clé → Valhalla piéton → OSRM piéton, avec ajustement du facteur de détour quand rallonge > 0).
+- [x] Créer `GeocodeurOsm` dans `app/gps/` pour rechercher gratuitement une adresse ou un lieu (Photon OpenStreetMap avec repli Nominatim, timeouts explicites, taille de réponse bornée, validation stricte des entrées/sorties, User-Agent `Fractio-Android`).
+- [x] Adapter `ControleurCarte` et `CarteBoucle` pour afficher un marqueur Départ et un marqueur Arrivée distincts lorsque la trace n'est pas une boucle fermée, et supporter un rappel d'appui sur la carte pour poser un point.
+- [x] Adapter `SortieReprise` et `SortieGpsControleur` afin que la cible de recalcul hors-parcours et d'ajustement de fin de parcours utilise la vraie destination (`parcours.arrivee`) tout en préservant à l'identique le comportement des boucles existantes.
+- [x] Ajouter des tests unitaires/Robolectric dans `:app` (parseurs géocodage, routage A→B, marqueur arrivée distinct, recalcul vers la vraie destination) et vérifier le build, detekt et les tests.
 
 ## Lot 3 — Écran de choix de la trace GPS (Départ, Destination, carte et rallonge)
 - [ ] Ajouter la nouvelle destination de navigation dans `Navigation.kt` / `MainActivity.kt` et une carte d'accès bien visible en haut de `EcranSeances` (« Partir d'un trajet GPS ») tout en gardant les 4 onglets actuels.

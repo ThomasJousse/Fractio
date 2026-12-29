@@ -162,6 +162,7 @@ private fun lireReponseHttp(conn: HttpURLConnection): String {
 internal fun lireFluxBorne(
     flux: InputStream,
     tailleMaxOctets: Int = TAILLE_MAX_REPONSE_ROUTAGE_OCTETS,
+    onDepassement: () -> Exception = { RouteurBoucle.Erreur("Réponse du service d'itinéraire trop volumineuse.") },
 ): String {
     val tampon = ByteArray(16 * 1024)
     val sortie = ByteArrayOutputStream()
@@ -171,7 +172,7 @@ internal fun lireFluxBorne(
         if (n < 0) break
         total += n
         if (total > tailleMaxOctets) {
-            throw RouteurBoucle.Erreur("Réponse du service d'itinéraire trop volumineuse.")
+            throw onDepassement()
         }
         sortie.write(tampon, 0, n)
     }

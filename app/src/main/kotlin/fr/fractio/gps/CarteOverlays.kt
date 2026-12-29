@@ -4,7 +4,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Point
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.PointGps
 import org.osmdroid.util.GeoPoint
@@ -20,6 +22,24 @@ internal fun pastilleDrawable(couleur: Int, bord: Int, taillePx: Int): GradientD
         setStroke(5, bord)
         setSize(taillePx, taillePx)
     }
+
+/** Pastille d'arrivée distincte par sa couleur et son cœur clair (lisible même sans distinction de couleur). */
+internal fun pastilleArriveeDrawable(couleur: Int, bord: Int, taillePx: Int): Drawable {
+    val exterieur = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(couleur)
+        setStroke(5, bord)
+        setSize(taillePx, taillePx)
+    }
+    val marge = (taillePx * 0.30f).toInt().coerceAtLeast(4)
+    val centre = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(bord)
+    }
+    return LayerDrawable(arrayOf(exterieur, centre)).apply {
+        setLayerInset(1, marge, marge, marge, marge)
+    }
+}
 
 /** Point bleu lumineux représentant le coureur en direct sur la carte. */
 internal class PointCoureurOverlay(

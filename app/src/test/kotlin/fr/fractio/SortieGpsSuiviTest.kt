@@ -444,4 +444,154 @@ class SortieGpsSuiviTest {
             controller.destroy()
         }
     }
+
+    @Test
+    fun `recalcul hors parcours et ajustement ciblent la vraie arrivee sur un trajet ouvert`() {
+        val arrivee = GeometrieGps.deplacer(depart, 1_500.0, 45.0)
+        val milieu = GeometrieGps.deplacer(depart, 750.0, 45.0)
+        val trajetOuvert = ParcoursBoucle(
+            depart = depart,
+            points = listOf(depart, milieu, arrivee),
+            distanceTotaleMetres = 2_400,
+            instructions = listOf(
+                InstructionGps(DirectionVirage.DEPART, "Rue du Départ", depart, 0.0),
+                InstructionGps(DirectionVirage.ARRIVEE, "Place d'Arrivée", arrivee, 2_400.0),
+            ),
+        )
+        assertFalse(trajetOuvert.estBoucle)
+
+        // 1. Recalcul hors-parcours : la destination transmise doit être `arrivee` et non `depart`
+        val (activeHors, guidageHors) = creerActive(trajetOuvert, ecouleSeanceSecondes = 20L)
+        assertEquals(arrivee, activeHors.destination)
+        val fluxHors = MutableSharedFlow<MesureGps>(extraBufferCapacity = 8)
+        val destinationsRecues = mutableListOf<PointGps>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val pm = appli.getSystemService(PowerManager::class.java)!!
+        val horsTrace = GeometrieGps.deplacer(depart, 140.0, 270.0)
+        val nouveauParcours = ParcoursBoucle(
+            depart = horsTrace,
+            points = listOf(horsTrace, arrivee),
+            distanceTotaleMetres = 1_600,
+            instructions = listOf(InstructionGps(DirectionVirage.ARRIVEE, "Place d'Arrivée", arrivee, 1_600.0)),
+        )
+
+        val controleurHors = SortieGpsControleur(
+            context = appli,
+            scope = scope,
+            reglages = appli.reglages,
+            powerManager = pm,
+            estActive = { it === activeHors },
+            enAppel = { false },
+            direSecondaire = {},
+            reveiller = {},
+            fluxGps = { fluxHors },
+            recalculerRetour = { _, destination, _, _, _ ->
+                destinationsRecues += destination
+                nouveauParcours
+            },
+        )
+        try {
+            controleurHors.demarrer(activeHors, guidageHors)
+            viderMainLooper()
+            val t0 = SystemClock.elapsedRealtime()
+            assertTrue(fluxHors.tryEmit(MesureGps(horsTrace, 5f, t0)))
+            assertTrue(fluxHors.tryEmit(MesureGps(horsTrace, 5f, t0 + GuidageGps.DELAI_HORS_PARCOURS_MS + 1_000L)))
+            viderMainLooper()
+            assertEquals(listOf(arrivee), destinationsRecues)
+        } finally {
+            controleurHors.arreter()
+        }
+
+        // 2. Ajustement de fin de parcours à mi-séance : cible également `arrivee`
+        val (activeAjust, guidageAjust) = creerActive(trajetOuvert, ecouleSeanceSecondes = 450L, dureeSecondes = 900)
+        val fluxAjust = MutableSharedFlow<MesureGps>(extraBufferCapacity = 8)
+        val destinationsAjust = mutableListOf<PointGps>()
+        val controleurAjust = SortieGpsControleur(
+            context = appli,
+            scope = scope,
+            reglages = appli.reglages,
+            powerManager = pm,
+            estActive = { it === activeAjust },
+            enAppel = { false },
+            direSecondaire = {},
+            reveiller = {},
+            fluxGps = { fluxAjust },
+            recalculerRetour = { _, destination, _, _, _ ->
+                destinationsAjust += destination
+                nouveauParcours
+            },
+        )
+        try {
+            controleurAjust.demarrer(activeAjust, guidageAjust)
+            viderMainLooper()
+            assertTrue(fluxAjust.tryEmit(MesureGps(depart, 5f, SystemClock.elapsedRealtime())))
+            viderMainLooper()
+            assertEquals(listOf(arrivee), destinationsAjust)
+        } finally {
+            controleurAjust.arreter()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `boucle fermee conserve depart comme destination et reprise apres recalcul preserve la vraie cible`() {
+        val p1 = GeometrieGps.deplacer(depart, 300.0, 0.0)
+        val p2 = GeometrieGps.deplacer(p1, 300.0, 90.0)
+        // Boucle fermée dont le dernier point est à ~20 m du départ (tolérance de snapping routier)
+        val quasiDepart = GeometrieGps.deplacer(depart, 20.0, 180.0)
+        val boucleFermee = ParcoursBoucle(
+            depart = depart,
+            points = listOf(depart, p1, p2, quasiDepart),
+            distanceTotaleMetres = 1_200,
+            instructions = listOf(InstructionGps(DirectionVirage.ARRIVEE, "Rue du Départ", quasiDepart, 1_200.0)),
+        )
+        assertTrue(boucleFermee.estBoucle)
+
+        val (activeBoucle, guidageBoucle) = creerActive(boucleFermee, ecouleSeanceSecondes = 20L)
+        assertEquals(depart, activeBoucle.destination)
+
+        val flux = MutableSharedFlow<MesureGps>(extraBufferCapacity = 8)
+        val destinationsRecues = mutableListOf<PointGps>()
+        val horsTrace = GeometrieGps.deplacer(depart, 150.0, 270.0)
+        val retourRecalcule = ParcoursBoucle(
+            depart = horsTrace,
+            points = listOf(horsTrace, depart),
+            distanceTotaleMetres = 200,
+            instructions = listOf(InstructionGps(DirectionVirage.ARRIVEE, "Rue du Départ", depart, 200.0)),
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val pm = appli.getSystemService(PowerManager::class.java)!!
+        val controleur = SortieGpsControleur(
+            context = appli,
+            scope = scope,
+            reglages = appli.reglages,
+            powerManager = pm,
+            estActive = { it === activeBoucle },
+            enAppel = { false },
+            direSecondaire = {},
+            reveiller = {},
+            fluxGps = { flux },
+            recalculerRetour = { _, destination, _, _, _ ->
+                destinationsRecues += destination
+                retourRecalcule
+            },
+        )
+        try {
+            controleur.demarrer(activeBoucle, guidageBoucle)
+            viderMainLooper()
+            val t0 = SystemClock.elapsedRealtime()
+            assertTrue(flux.tryEmit(MesureGps(horsTrace, 5f, t0)))
+            assertTrue(flux.tryEmit(MesureGps(horsTrace, 5f, t0 + GuidageGps.DELAI_HORS_PARCOURS_MS + 1_000L)))
+            viderMainLooper()
+            assertEquals(listOf(depart), destinationsRecues)
+
+            // Si Android relance le service depuis la reprise après recalcul, la destination reste `depart`
+            val repriseApresRecalcul = activeBoucle.versReprise()
+            val activeReprise = creerSortieActive(repriseApresRecalcul, activeBoucle.programme, GuidageGps(retourRecalcule))
+            assertEquals(depart, activeReprise.destination)
+        } finally {
+            controleur.arreter()
+            scope.cancel()
+        }
+    }
 }

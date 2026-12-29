@@ -43,7 +43,7 @@ internal class SortieActive(
     val guidage: GuidageGps?,
     var parcoursActif: ParcoursBoucle?,
     val avecGuidageGps: Boolean,
-    val domicile: PointGps?,
+    val destination: PointGps?,
     val calibration: AccumulateurCalibration,
     val stats: AccumulateurStatsSortie,
 ) {
@@ -94,7 +94,7 @@ internal fun creerSortieActive(reprise: RepriseSortie, programme: Programme, gui
     guidage = guidage,
     parcoursActif = reprise.parcours,
     avecGuidageGps = reprise.parcours != null,
-    domicile = reprise.parcours?.depart,
+    destination = reprise.parcours?.let { if (it.estBoucle) it.depart else it.arrivee },
     calibration = AccumulateurCalibration(reprise.etatCalibration),
     stats = AccumulateurStatsSortie(
         programme = programme,

@@ -34,7 +34,7 @@ internal class SortieGpsControleur(
     private val fluxGps: (Context) -> Flow<MesureGps> = CapteurGps::suivre,
     private val recalculerRetour: suspend (
         position: PointGps,
-        domicile: PointGps,
+        destination: PointGps,
         distanceRestanteCibleMetres: Double,
         capActuelDegres: Double,
         cleOrs: String,
@@ -125,7 +125,7 @@ internal class SortieGpsControleur(
         capDegres: Double,
         estAjustement: Boolean,
     ) {
-        val domicile = a.domicile ?: run {
+        val destination = a.destination ?: run {
             guidage.recalculEnCours = false
             reveiller()
             return
@@ -136,7 +136,7 @@ internal class SortieGpsControleur(
             try {
                 val nouveau = recalculerRetour(
                     position,
-                    domicile,
+                    destination,
                     distanceRestanteCibleMetres,
                     capDegres,
                     reglages.cleOrs,

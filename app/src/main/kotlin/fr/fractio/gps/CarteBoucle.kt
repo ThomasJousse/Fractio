@@ -61,7 +61,8 @@ internal fun configurerOsmdroid(context: Context) {
 
 /**
  * Carte OpenStreetMap officielle gratuite (zéro clé API, adaptée au thème clair et au thème sombre)
- * affichant la boucle tracée, le point départ/domicile et la position en direct du coureur.
+ * affichant la boucle ou le trajet A→B tracé, les marqueurs Départ/Arrivée, la position en direct
+ * du coureur et, en option, un rappel d'appui sur la carte pour poser un point.
  */
 @Composable
 fun CarteBoucle(
@@ -69,6 +70,9 @@ fun CarteBoucle(
     position: PointGps?,
     modifier: Modifier = Modifier,
     suivrePosition: Boolean = false,
+    pointDepart: PointGps? = null,
+    pointArrivee: PointGps? = null,
+    onAppuiCarte: ((PointGps) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -76,6 +80,7 @@ fun CarteBoucle(
     val couleurTrace = Washi.ume.toArgb()
     val couleurHalo = Washi.papier.toArgb()
     val couleurDepart = Washi.matchaFonce.toArgb()
+    val couleurArrivee = Washi.sangoFonce.toArgb()
     val couleurPosition = Washi.mizuFonce.toArgb()
     val fondAttente = Washi.papierFonce
 
@@ -126,12 +131,22 @@ fun CarteBoucle(
         modifier = modifier.fillMaxSize(),
         update = {
             val themeModifie = controleur.appliquerTheme(sombre)
+            val appuiModifie = controleur.mettreAJourAppuiCarte(onAppuiCarte)
             val traceModifiee = controleur.mettreAJourTrace(
                 parcours = parcours,
                 couleurTrace = couleurTrace,
                 couleurHalo = couleurHalo,
                 couleurDepart = couleurDepart,
                 suivrePosition = suivrePosition,
+                couleurArrivee = couleurArrivee,
+            )
+            val selectionModifiee = controleur.mettreAJourPointsSelection(
+                pointDepart = pointDepart,
+                pointArrivee = pointArrivee,
+                aUnParcours = parcours != null && parcours.points.size >= 2,
+                couleurDepart = couleurDepart,
+                couleurArrivee = couleurArrivee,
+                couleurHalo = couleurHalo,
             )
             val positionModifiee = controleur.mettreAJourPosition(
                 position = position,
@@ -140,7 +155,7 @@ fun CarteBoucle(
                 couleurPosition = couleurPosition,
                 couleurHalo = couleurHalo,
             )
-            if (themeModifie || traceModifiee || positionModifiee) {
+            if (themeModifie || appuiModifie || traceModifiee || selectionModifiee || positionModifiee) {
                 mapView.invalidate()
             }
         },
