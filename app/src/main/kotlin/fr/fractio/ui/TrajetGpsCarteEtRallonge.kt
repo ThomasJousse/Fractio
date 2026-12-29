@@ -41,6 +41,7 @@ import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.PointGps
 import fr.fractio.gps.CarteBoucle
+import fr.fractio.gps.RouteurBoucle
 
 /**
  * Zone carte interactive de l'étape 1 : affiche le tracé A→B (ou les points Départ/Arrivée posés),
@@ -57,8 +58,7 @@ internal fun ZoneCarteTrajet(
 ) {
     val montrerInviteGps = !etat.permissionGps &&
         etat.domicile == null &&
-        etat.depart == null &&
-        etat.destination == null &&
+        !etat.aDesPointsSelectionnes &&
         !afficherCarteSansGps
 
     Surface(
@@ -104,16 +104,24 @@ internal fun ZoneCarteTrajet(
                 CarteBoucle(
                     parcours = etat.parcours,
                     position = etat.positionGps ?: etat.domicile,
-                    pointDepart = etat.depart?.point,
-                    pointArrivee = etat.destination?.point,
+                    pointDepart = etat.pointDepartCarte,
+                    pointArrivee = etat.pointArriveeCarte,
+                    pointsPassage = etat.pointsPassageCarte,
                     onAppuiCarte = onAppuiCarte,
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                val conseilCarte = if (etat.champActif == ChampTrajet.DEPART) {
-                    "Touche la carte pour placer le départ"
-                } else {
-                    "Touche la carte pour placer la destination"
+                val conseilCarte = when {
+                    etat.estModePointParPoint && etat.limitePointsAtteinte ->
+                        "Limite de ${RouteurBoucle.MAX_POINTS_ROUTAGE} points atteinte"
+                    etat.estModePointParPoint && etat.pointsParcours.isEmpty() ->
+                        "Touche la carte pour poser le départ"
+                    etat.estModePointParPoint ->
+                        "Touche la carte pour ajouter le point ${etat.pointsParcours.size + 1}"
+                    etat.champActif == ChampTrajet.DEPART ->
+                        "Touche la carte pour placer le départ"
+                    else ->
+                        "Touche la carte pour placer la destination"
                 }
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -177,6 +185,10 @@ internal fun PanneauResultatEtRallonge(
             ) {
                 Text(
                     when {
+                        etat.estModePointParPoint && etat.pointsParcours.isEmpty() ->
+                            "Touche la carte ou utilise un raccourci pour poser le point de départ, puis ajoute tes points suivants."
+                        etat.estModePointParPoint ->
+                            "Ajoute au moins un deuxième point sur la carte ou par recherche pour tracer le parcours."
                         etat.depart == null && etat.destination == null ->
                             "Choisis un départ et une destination par recherche ou sur la carte pour calculer ton trajet."
                         etat.depart == null ->
@@ -241,13 +253,21 @@ internal fun PanneauResultatEtRallonge(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
+                            val titreParcours = if (etat.estModePointParPoint && etat.fermerEnBoucle) {
+                                "Boucle de ${GeometrieGps.formaterDistance(distanceActuelle)}"
+                            } else {
+                                "Trajet de ${GeometrieGps.formaterDistance(distanceActuelle)}"
+                            }
                             Text(
-                                "Trajet de ${GeometrieGps.formaterDistance(distanceActuelle)}",
+                                titreParcours,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Washi.sumi,
                             )
                             val detailDirect = buildString {
+                                if (etat.estModePointParPoint) {
+                                    append("${etat.pointsParcours.size} points · ")
+                                }
                                 append("Direct : ${GeometrieGps.formaterDistance(distanceDirecte)}")
                                 if (etat.rallongeActive) {
                                     append(" · +${GeometrieGps.formaterDistance(etat.rallongeMetres)} demandés")

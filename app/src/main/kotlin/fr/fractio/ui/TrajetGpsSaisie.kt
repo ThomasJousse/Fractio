@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,11 +22,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,20 +52,140 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import fr.fractio.gps.LieuOsm
+import fr.fractio.gps.RouteurBoucle
 import java.util.Locale
 
 /**
- * Panneau de saisie Départ / Destination : champs de recherche OSM, bouton d'inversion
- * Départ ↔ Destination, raccourcis Ma position / Domicile et liste d'autocomplétion (4 états).
+ * Panneau de saisie du trajet GPS : sélecteur de mode (« Départ → Arrivée » / « Point par point »),
+ * champs de recherche OSM, raccourcis Ma position / Domicile, actions point par point et
+ * liste d'autocomplétion (4 états).
  */
 @Composable
 internal fun PanneauSaisieTrajet(
+    etat: EtatTrajetGps,
+    onChangerMode: (ModeSaisieTrajet) -> Unit,
+    onSelectionnerChamp: (ChampTrajet) -> Unit,
+    onModifierTexte: (ChampTrajet, String) -> Unit,
+    onModifierTexteAjoutPoint: (String) -> Unit,
+    onEffacerTexteAjoutPoint: () -> Unit,
+    onEffacerChamp: (ChampTrajet) -> Unit,
+    onInverser: () -> Unit,
+    onMaPosition: () -> Unit,
+    onDomicile: () -> Unit,
+    onAnnulerDernierPoint: () -> Unit,
+    onEffacerPoints: () -> Unit,
+    onBasculerFermerEnBoucle: () -> Unit,
+    onSelectionnerLieu: (LieuOsm) -> Unit,
+    onRelancerRecherche: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SelecteurModeSaisieTrajet(
+            modeActif = etat.modeSaisie,
+            onChoisir = onChangerMode,
+        )
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            if (etat.estModePointParPoint) {
+                ContenuSaisiePointParPoint(
+                    etat = etat,
+                    onModifierTexteAjoutPoint = onModifierTexteAjoutPoint,
+                    onEffacerTexteAjoutPoint = onEffacerTexteAjoutPoint,
+                    onRelancerRecherche = onRelancerRecherche,
+                    onMaPosition = onMaPosition,
+                    onDomicile = onDomicile,
+                    onAnnulerDernierPoint = onAnnulerDernierPoint,
+                    onEffacerPoints = onEffacerPoints,
+                    onBasculerFermerEnBoucle = onBasculerFermerEnBoucle,
+                )
+            } else {
+                ContenuSaisieDepartDestination(
+                    etat = etat,
+                    onSelectionnerChamp = onSelectionnerChamp,
+                    onModifierTexte = onModifierTexte,
+                    onEffacerChamp = onEffacerChamp,
+                    onInverser = onInverser,
+                    onMaPosition = onMaPosition,
+                    onDomicile = onDomicile,
+                    onRelancerRecherche = onRelancerRecherche,
+                )
+            }
+        }
+
+        if (etat.etatRecherche !is EtatRechercheAdresse.Inactive) {
+            PanneauResultatsRecherche(
+                etatRecherche = etat.etatRecherche,
+                cibleRecherche = if (etat.estModePointParPoint) {
+                    "ajouter un point"
+                } else {
+                    etat.champActif.libelle.lowercase(Locale.FRANCE)
+                },
+                onSelectionner = onSelectionnerLieu,
+                onReessayer = onRelancerRecherche,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelecteurModeSaisieTrajet(
+    modeActif: ModeSaisieTrajet,
+    onChoisir: (ModeSaisieTrajet) -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (mode in ModeSaisieTrajet.entries) {
+                val estSelectionne = mode == modeActif
+                Surface(
+                    onClick = { onChoisir(mode) },
+                    shape = RoundedCornerShape(50),
+                    color = if (estSelectionne) Washi.sumi else Color.Transparent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .semantics { selected = estSelectionne },
+                ) {
+                    Box(
+                        Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            mode.libelle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (estSelectionne) FontWeight.Bold else FontWeight.Medium,
+                            color = if (estSelectionne) Washi.papier else Washi.sumi,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContenuSaisieDepartDestination(
     etat: EtatTrajetGps,
     onSelectionnerChamp: (ChampTrajet) -> Unit,
     onModifierTexte: (ChampTrajet, String) -> Unit,
@@ -65,92 +193,279 @@ internal fun PanneauSaisieTrajet(
     onInverser: () -> Unit,
     onMaPosition: () -> Unit,
     onDomicile: () -> Unit,
-    onSelectionnerLieu: (LieuOsm) -> Unit,
     onRelancerRecherche: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Column(
+        Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(
-                Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ChampPointTrajet(
-                            champ = ChampTrajet.DEPART,
-                            valeur = etat.texteDepart,
-                            placeholder = "Adresse, parc, lieu ou carte…",
-                            couleurPastille = Washi.matchaFonce,
-                            actif = etat.champActif == ChampTrajet.DEPART,
-                            onActiver = { onSelectionnerChamp(ChampTrajet.DEPART) },
-                            onChange = { onModifierTexte(ChampTrajet.DEPART, it) },
-                            onEffacer = { onEffacerChamp(ChampTrajet.DEPART) },
-                            onRechercher = onRelancerRecherche,
-                        )
-                        ChampPointTrajet(
-                            champ = ChampTrajet.DESTINATION,
-                            valeur = etat.texteDestination,
-                            placeholder = "Où veux-tu aller ?",
-                            couleurPastille = Washi.sangoFonce,
-                            actif = etat.champActif == ChampTrajet.DESTINATION,
-                            onActiver = { onSelectionnerChamp(ChampTrajet.DESTINATION) },
-                            onChange = { onModifierTexte(ChampTrajet.DESTINATION, it) },
-                            onEffacer = { onEffacerChamp(ChampTrajet.DESTINATION) },
-                            onRechercher = onRelancerRecherche,
-                        )
-                    }
-                    IconButton(
-                        onClick = onInverser,
-                        enabled = etat.peutInverser,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics { contentDescription = "Inverser départ et destination" },
-                    ) {
-                        Text(
-                            "⇅",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = if (etat.peutInverser) Washi.sumi else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.clearAndSetSemantics {},
-                        )
-                    }
-                }
-
-                LigneRaccourcisTrajet(
-                    champActif = etat.champActif,
-                    rechercheGpsEnCours = etat.rechercheGpsEnCours,
-                    domicileDisponible = etat.domicile != null,
-                    onMaPosition = onMaPosition,
-                    onDomicile = onDomicile,
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChampPointTrajet(
+                    champ = ChampTrajet.DEPART,
+                    valeur = etat.texteDepart,
+                    placeholder = "Adresse, parc, lieu ou carte…",
+                    couleurPastille = Washi.matchaFonce,
+                    actif = etat.champActif == ChampTrajet.DEPART,
+                    onActiver = { onSelectionnerChamp(ChampTrajet.DEPART) },
+                    onChange = { onModifierTexte(ChampTrajet.DEPART, it) },
+                    onEffacer = { onEffacerChamp(ChampTrajet.DEPART) },
+                    onRechercher = onRelancerRecherche,
                 )
-
-                etat.erreurGps?.let { msg ->
-                    Text(
-                        msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Washi.sangoFonce,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
+                ChampPointTrajet(
+                    champ = ChampTrajet.DESTINATION,
+                    valeur = etat.texteDestination,
+                    placeholder = "Où veux-tu aller ?",
+                    couleurPastille = Washi.sangoFonce,
+                    actif = etat.champActif == ChampTrajet.DESTINATION,
+                    onActiver = { onSelectionnerChamp(ChampTrajet.DESTINATION) },
+                    onChange = { onModifierTexte(ChampTrajet.DESTINATION, it) },
+                    onEffacer = { onEffacerChamp(ChampTrajet.DESTINATION) },
+                    onRechercher = onRelancerRecherche,
+                )
+            }
+            IconButton(
+                onClick = onInverser,
+                enabled = etat.peutInverser,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = "Inverser départ et destination" },
+            ) {
+                Text(
+                    "⇅",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (etat.peutInverser) Washi.sumi else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
             }
         }
 
-        if (etat.etatRecherche !is EtatRechercheAdresse.Inactive) {
-            PanneauResultatsRecherche(
-                etatRecherche = etat.etatRecherche,
-                champActif = etat.champActif,
-                onSelectionner = onSelectionnerLieu,
-                onReessayer = onRelancerRecherche,
+        LigneRaccourcisTrajet(
+            champActif = etat.champActif,
+            rechercheGpsEnCours = etat.rechercheGpsEnCours,
+            domicileDisponible = etat.domicile != null,
+            onMaPosition = onMaPosition,
+            onDomicile = onDomicile,
+        )
+
+        etat.erreurGps?.let { msg ->
+            Text(
+                msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = Washi.sangoFonce,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ContenuSaisiePointParPoint(
+    etat: EtatTrajetGps,
+    onModifierTexteAjoutPoint: (String) -> Unit,
+    onEffacerTexteAjoutPoint: () -> Unit,
+    onRelancerRecherche: () -> Unit,
+    onMaPosition: () -> Unit,
+    onDomicile: () -> Unit,
+    onAnnulerDernierPoint: () -> Unit,
+    onEffacerPoints: () -> Unit,
+    onBasculerFermerEnBoucle: () -> Unit,
+) {
+    val nbPoints = etat.pointsParcours.size
+    val maxPoints = RouteurBoucle.MAX_POINTS_ROUTAGE
+    val compteurTexte = when {
+        etat.limitePointsAtteinte -> "Limite atteinte : $nbPoints / $maxPoints points"
+        nbPoints == 0 -> "Aucun point posé (max $maxPoints)"
+        nbPoints == 1 -> "1 point posé (max $maxPoints)"
+        else -> "$nbPoints points posés (max $maxPoints)"
+    }
+
+    Column(
+        Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            compteurTexte,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = if (etat.limitePointsAtteinte) Washi.sangoFonce else Washi.sumi,
+        )
+
+        OutlinedTextField(
+            value = etat.texteAjoutPoint,
+            onValueChange = onModifierTexteAjoutPoint,
+            enabled = !etat.limitePointsAtteinte,
+            singleLine = true,
+            label = { Text("Ajouter un point") },
+            placeholder = {
+                Text(
+                    "Chercher une adresse ou toucher la carte…",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Default.Place,
+                    contentDescription = null,
+                    tint = Washi.mizuFonce,
+                    modifier = Modifier.size(18.dp),
+                )
+            },
+            trailingIcon = if (etat.texteAjoutPoint.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = onEffacerTexteAjoutPoint,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Effacer la recherche de point",
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onRelancerRecherche() }),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Washi.mizuFonce,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PuceRaccourci(
+                libelle = if (etat.rechercheGpsEnCours) "GPS…" else "Ma position",
+                description = "Ajouter ma position GPS au parcours",
+                icone = Icons.Default.LocationOn,
+                fond = Washi.mizuPale,
+                encre = Washi.mizuFonce,
+                actif = !etat.rechercheGpsEnCours && !etat.limitePointsAtteinte,
+                enChargement = etat.rechercheGpsEnCours,
+                onClick = onMaPosition,
+            )
+            if (etat.domicile != null) {
+                PuceRaccourci(
+                    libelle = "Domicile",
+                    description = "Ajouter le domicile au parcours",
+                    icone = Icons.Default.Home,
+                    fond = Washi.matchaPale,
+                    encre = Washi.matchaFonce,
+                    actif = !etat.limitePointsAtteinte,
+                    enChargement = false,
+                    onClick = onDomicile,
+                )
+            }
+            FilterChip(
+                selected = etat.fermerEnBoucle,
+                onClick = onBasculerFermerEnBoucle,
+                label = {
+                    Text(
+                        "Fermer en boucle",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (etat.fermerEnBoucle) FontWeight.Bold else FontWeight.Medium,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        if (etat.fermerEnBoucle) Icons.Default.Check else Icons.Default.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Washi.matchaPale,
+                    selectedLabelColor = Washi.sumi,
+                    selectedLeadingIconColor = Washi.matchaFonce,
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = if (etat.fermerEnBoucle) {
+                            "Désactiver la fermeture en boucle"
+                        } else {
+                            "Fermer le parcours en boucle"
+                        }
+                    },
+            )
+            PuceActionPoint(
+                libelle = "Annuler le dernier",
+                description = "Annuler le dernier point posé",
+                icone = Icons.AutoMirrored.Filled.ArrowBack,
+                actif = etat.peutAnnulerDernierPoint,
+                onClick = onAnnulerDernierPoint,
+            )
+            PuceActionPoint(
+                libelle = "Effacer",
+                description = "Effacer tous les points du parcours",
+                icone = Icons.Default.Delete,
+                actif = etat.peutEffacerPoints,
+                onClick = onEffacerPoints,
+            )
+        }
+
+        etat.erreurGps?.let { msg ->
+            Text(
+                msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = Washi.sangoFonce,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PuceActionPoint(
+    libelle: String,
+    description: String,
+    icone: ImageVector,
+    actif: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = actif,
+        shape = RoundedCornerShape(50),
+        color = if (actif) Washi.papierClair else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            1.dp,
+            if (actif) MaterialTheme.colorScheme.outlineVariant else Color.Transparent,
+        ),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = description },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                icone,
+                contentDescription = null,
+                tint = if (actif) Washi.sumi else MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                libelle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = if (actif) Washi.sumi else MaterialTheme.colorScheme.outline,
             )
         }
     }
@@ -302,7 +617,7 @@ private fun PuceRaccourci(
 @Composable
 private fun PanneauResultatsRecherche(
     etatRecherche: EtatRechercheAdresse,
-    champActif: ChampTrajet,
+    cibleRecherche: String,
     onSelectionner: (LieuOsm) -> Unit,
     onReessayer: () -> Unit,
 ) {
@@ -328,7 +643,7 @@ private fun PanneauResultatsRecherche(
                         strokeCap = StrokeCap.Round,
                     )
                     Text(
-                        "Recherche d'adresses pour ${champActif.libelle.lowercase(Locale.FRANCE)}…",
+                        "Recherche d'adresses pour $cibleRecherche…",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Washi.sumiDoux,
                     )

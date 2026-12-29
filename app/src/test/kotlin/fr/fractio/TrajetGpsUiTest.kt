@@ -32,6 +32,7 @@ import fr.fractio.ui.EcranSeances
 import fr.fractio.ui.EcranTrajetGps
 import fr.fractio.ui.ThemeFractio
 import fr.fractio.ui.TrajetGpsViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -368,5 +369,163 @@ class TrajetGpsUiTest {
             compose.onAllNodesWithText("Copie impossible", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
         }
         assertEquals(null, message)
+    }
+
+    @Test
+    fun `mode point par point permet ajout recherche et carte, fermer en boucle, rallonge, annuler, effacer et 4 seances`() {
+        val lieu = LieuOsm("Parc des Buttes-Chaumont", "75019 Paris", buttesChaumont)
+        val troisiemePoint = PointGps(48.8720, 2.3700)
+        val requetesPoints = mutableListOf<Pair<List<PointGps>, Boolean>>()
+
+        val vm = TrajetGpsViewModel(
+            appli = appli,
+            permissionInitiale = true,
+            debounceRechercheMs = 0L,
+            debounceRallongeMs = 0L,
+            lirePositionGps = { paris },
+            rechercherAdresse = { _, _ -> listOf(lieu) },
+            calculerTrajetRouteur = { req ->
+                requetesPoints += req.points to req.fermerEnBoucle
+                val base = req.distanceDirecteMetres ?: when {
+                    req.fermerEnBoucle -> req.points.size * 2_000
+                    else -> req.points.size * 1_500
+                }
+                val pts = if (req.fermerEnBoucle) req.points + req.points.first() else req.points
+                ParcoursBoucle(
+                    depart = req.depart,
+                    points = pts,
+                    instructions = emptyList(),
+                    distanceTotaleMetres = base + req.rallongeMetres,
+                    source = "Test",
+                )
+            },
+        )
+
+        compose.setContent {
+            ThemeFractio {
+                EcranTrajetGps(onRetour = {}, vm = vm)
+            }
+        }
+
+        // Sélecteur de mode accessible (>= 48 dp)
+        attendreTexte("Ma position")
+        compose.onNodeWithText("Point par point")
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        // Départ conservé + état vide guidant l'ajout du 2e point
+        attendreTexte("1 point posé (max 25)")
+        attendreTexte("Ajoute au moins un deuxième point", sousChaine = true)
+        attendreTexte("Touche la carte pour ajouter le point 2")
+
+        // Accessibilité des boutons rapides
+        compose.onNodeWithContentDescription("Fermer le parcours en boucle")
+            .assertHeightIsAtLeast(48.dp)
+            .assertIsEnabled()
+        compose.onNodeWithContentDescription("Annuler le dernier point posé")
+            .assertHeightIsAtLeast(48.dp)
+            .assertIsEnabled()
+        compose.onNodeWithContentDescription("Effacer tous les points du parcours")
+            .assertHeightIsAtLeast(48.dp)
+            .assertIsEnabled()
+
+        // Ajout d'un 2e point par recherche d'adresse
+        compose.onNodeWithText("Ajouter un point").performClick()
+        compose.onNodeWithText("Ajouter un point").performTextInput("Buttes")
+        attendreTexte("Parc des Buttes-Chaumont")
+        compose.onNodeWithText("Parc des Buttes-Chaumont").performClick()
+
+        attendreTexte("2 points posés (max 25)")
+        attendreTexte("Trajet de 3,0 km")
+        compose.onNodeWithText("2 points · Direct : 3,0 km", useUnmergedTree = true).assertIsDisplayed()
+
+        // Ajout d'un 3e point sur la carte -> pastille numérotée intermédiaire + recalcul auto
+        vm.poserPointSurCarte(troisiemePoint)
+        attendreTexte("3 points posés (max 25)")
+        attendreTexte("Trajet de 4,5 km")
+        assertEquals(listOf(buttesChaumont), vm.etat.value.pointsPassageCarte)
+
+        // Activation de « Fermer en boucle » -> recalcul boucle fermée avec 2 pastilles numérotées
+        compose.onNodeWithContentDescription("Fermer le parcours en boucle").performClick()
+        attendreTexte("Boucle de 6,0 km")
+        compose.onNodeWithText("3 points · Direct : 6,0 km", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(listOf(buttesChaumont, troisiemePoint), vm.etat.value.pointsPassageCarte)
+
+        // Rallonge +500 m et « Autre détour » sans perdre aucun point
+        compose.onNodeWithContentDescription("Ajouter 500 mètres au trajet").performClick()
+        attendreTexte("Boucle de 6,5 km")
+        compose.onNodeWithContentDescription("Calculer un autre détour").performClick()
+        assertEquals(3, requetesPoints.last().first.size)
+        assertTrue(requetesPoints.last().second)
+
+        // Passage vers « Voir les 4 séances » calibrées sur la distance totale
+        compose.onNodeWithText("Voir les 4 séances").assertIsEnabled().performClick()
+        attendreTexte("Séances pour ton trajet")
+        compose.onNodeWithText("Trace choisie : 6,5 km", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Boucle · 3 points · +500 m", useUnmergedTree = true).assertIsDisplayed()
+
+        // Retour à la trace puis Annuler le dernier et Effacer
+        compose.onNodeWithText("Modifier").performClick()
+        attendreTexte("Boucle de 6,5 km")
+
+        compose.onNodeWithContentDescription("Annuler le dernier point posé").performClick()
+        attendreTexte("2 points posés (max 25)")
+        attendreTexte("Boucle de 4,0 km")
+
+        compose.onNodeWithContentDescription("Effacer tous les points du parcours").performClick()
+        attendreTexte("Aucun point posé (max 25)")
+        attendreTexte("Touche la carte ou utilise un raccourci", sousChaine = true)
+        compose.onNodeWithContentDescription("Annuler le dernier point posé").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Effacer tous les points du parcours").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `mode point par point affiche etats chargement et erreur avec reprise`() {
+        val blocage = CompletableDeferred<Unit>()
+        var doitEchouer = true
+
+        val vm = TrajetGpsViewModel(
+            appli = appli,
+            permissionInitiale = true,
+            debounceRechercheMs = 0L,
+            debounceRallongeMs = 0L,
+            lirePositionGps = { paris },
+            rechercherAdresse = { _, _ -> emptyList() },
+            calculerTrajetRouteur = { req ->
+                blocage.await()
+                if (doitEchouer) throw IOException("Service de routage indisponible")
+                ParcoursBoucle(
+                    depart = req.depart,
+                    points = req.points,
+                    instructions = emptyList(),
+                    distanceTotaleMetres = 2_800,
+                    source = "Test",
+                )
+            },
+        )
+
+        compose.setContent {
+            ThemeFractio {
+                EcranTrajetGps(onRetour = {}, vm = vm)
+            }
+        }
+
+        attendreTexte("Ma position")
+        compose.onNodeWithText("Point par point").performClick()
+        attendreTexte("1 point posé (max 25)")
+
+        // État chargement visible pendant le calcul
+        vm.poserPointSurCarte(buttesChaumont)
+        attendreTexte("Calcul du trajet piéton…")
+
+        // Débloque -> état erreur + bouton Réessayer
+        blocage.complete(Unit)
+        attendreTexte("Service de routage indisponible")
+        compose.onNodeWithText("Réessayer").assertIsDisplayed()
+
+        // Reprise -> état succès
+        doitEchouer = false
+        compose.onNodeWithText("Réessayer").performClick()
+        attendreTexte("Trajet de 2,8 km")
     }
 }

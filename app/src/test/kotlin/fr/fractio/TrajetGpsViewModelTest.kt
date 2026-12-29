@@ -13,9 +13,11 @@ import fr.fractio.core.ProfilVitesses
 import fr.fractio.core.StyleSeanceTrace
 import fr.fractio.core.miseAPlat
 import fr.fractio.gps.LieuOsm
+import fr.fractio.gps.RouteurBoucle
 import fr.fractio.ui.ChampTrajet
 import fr.fractio.ui.EtapeTrajetGps
 import fr.fractio.ui.EtatRechercheAdresse
+import fr.fractio.ui.ModeSaisieTrajet
 import fr.fractio.ui.OriginePoint
 import fr.fractio.ui.RequeteTrajet
 import fr.fractio.ui.TrajetGpsViewModel
@@ -402,5 +404,172 @@ class TrajetGpsViewModelTest {
         vm.revenirAuTrajet()
         assertEquals(EtapeTrajetGps.TRACE, vm.etat.value.etape)
         assertEquals(4_500, vm.etat.value.distanceActuelleMetres)
+    }
+
+    @Test
+    fun `mode point par point conserve le depart, ajoute par carte adresse et raccourcis, annule et efface`() {
+        appli.reglages.enregistrerDomicile(domicile)
+        val lieu = LieuOsm("Parc des Buttes-Chaumont", "75019 Paris", buttesChaumont)
+        val pointCarte = PointGps(48.8700, 2.3650)
+        val requetes = mutableListOf<RequeteTrajet>()
+
+        val vm = TrajetGpsViewModel(
+            appli = appli,
+            permissionInitiale = true,
+            debounceRechercheMs = 0L,
+            debounceRallongeMs = 0L,
+            lirePositionGps = { paris },
+            rechercherAdresse = { _, _ -> listOf(lieu) },
+            calculerTrajetRouteur = { req ->
+                requetes += req
+                val pts = if (req.fermerEnBoucle) req.points + req.points.first() else req.points
+                ParcoursBoucle(
+                    depart = req.depart,
+                    points = pts,
+                    instructions = emptyList(),
+                    distanceTotaleMetres = req.points.size * 1_200 + req.rallongeMetres,
+                    source = "Test",
+                )
+            },
+        )
+        attendreCondition { vm.etat.value.depart != null }
+
+        // Bascule vers « Point par point » : conserve le départ existant (Ma position)
+        vm.changerModeSaisie(ModeSaisieTrajet.POINT_PAR_POINT)
+        assertTrue(vm.etat.value.estModePointParPoint)
+        assertEquals(listOf(paris), vm.etat.value.pointsParcours.map { it.point })
+        assertFalse(vm.etat.value.pretPourCalcul)
+        assertEquals(paris, vm.etat.value.pointDepartCarte)
+        assertNull(vm.etat.value.pointArriveeCarte)
+        assertTrue(vm.etat.value.pointsPassageCarte.isEmpty())
+        assertTrue(requetes.isEmpty())
+
+        // 2e point par appui carte -> calcul automatique avec les 2 points
+        vm.poserPointSurCarte(pointCarte)
+        attendreCondition { requetes.size == 1 && vm.etat.value.parcours != null }
+        assertEquals(listOf(paris, pointCarte), requetes.last().points)
+        assertFalse(requetes.last().fermerEnBoucle)
+        assertEquals(paris, vm.etat.value.pointDepartCarte)
+        assertEquals(pointCarte, vm.etat.value.pointArriveeCarte)
+        assertTrue(vm.etat.value.pointsPassageCarte.isEmpty())
+
+        // 3e point via recherche d'adresse -> vide le champ et affiche le 2e point en pastille numérotée
+        vm.modifierTexteAjoutPoint("Buttes")
+        attendreCondition { vm.etat.value.etatRecherche is EtatRechercheAdresse.Resultats }
+        vm.selectionnerLieu(lieu)
+        attendreCondition { requetes.size == 2 && vm.etat.value.pointsParcours.size == 3 }
+        assertEquals("", vm.etat.value.texteAjoutPoint)
+        assertEquals(listOf(paris, pointCarte, buttesChaumont), requetes.last().points)
+        assertEquals(listOf(pointCarte), vm.etat.value.pointsPassageCarte)
+        assertEquals(buttesChaumont, vm.etat.value.pointArriveeCarte)
+
+        // 4e point via raccourci Domicile -> 2 points intermédiaires numérotés
+        vm.utiliserDomicile()
+        attendreCondition { requetes.size == 3 && vm.etat.value.pointsParcours.size == 4 }
+        assertEquals(listOf(paris, pointCarte, buttesChaumont, domicile), requetes.last().points)
+        assertEquals(listOf(pointCarte, buttesChaumont), vm.etat.value.pointsPassageCarte)
+
+        // 5e point via Ma position -> 5 points pris en compte
+        vm.utiliserMaPosition()
+        attendreCondition { requetes.size == 4 && vm.etat.value.pointsParcours.size == 5 }
+        assertEquals(5, requetes.last().points.size)
+
+        // Annuler le dernier point recalcule automatiquement avec les 4 points restants
+        vm.annulerDernierPoint()
+        attendreCondition { requetes.size == 5 && vm.etat.value.pointsParcours.size == 4 }
+        assertEquals(listOf(paris, pointCarte, buttesChaumont, domicile), requetes.last().points)
+
+        // Effacer vide la liste et remet le parcours à zéro
+        vm.effacerPointsParcours()
+        assertTrue(vm.etat.value.pointsParcours.isEmpty())
+        assertFalse(vm.etat.value.pretPourCalcul)
+        assertNull(vm.etat.value.parcours)
+        assertTrue(vm.etat.value.propositions.isEmpty())
+
+        // Pose un point puis retour en mode Départ → Arrivée : conserve le départ existant
+        vm.poserPointSurCarte(pointCarte)
+        vm.changerModeSaisie(ModeSaisieTrajet.DEPART_DESTINATION)
+        assertFalse(vm.etat.value.estModePointParPoint)
+        assertEquals(paris, vm.etat.value.depart?.point)
+    }
+
+    @Test
+    fun `mode point par point ferme en boucle, garde tous les points avec rallonge et plafonne a 25 points`() {
+        val requetes = mutableListOf<RequeteTrajet>()
+        val p2 = PointGps(48.8700, 2.3650)
+        val p3 = buttesChaumont
+
+        val vm = TrajetGpsViewModel(
+            appli = appli,
+            permissionInitiale = true,
+            debounceRechercheMs = 0L,
+            debounceRallongeMs = 0L,
+            lirePositionGps = { paris },
+            rechercherAdresse = { _, _ -> emptyList() },
+            calculerTrajetRouteur = { req ->
+                requetes += req
+                val pts = if (req.fermerEnBoucle) req.points + req.points.first() else req.points
+                val base = req.distanceDirecteMetres ?: (if (req.fermerEnBoucle) 5_000 else 3_500)
+                ParcoursBoucle(
+                    depart = req.depart,
+                    points = pts,
+                    instructions = emptyList(),
+                    distanceTotaleMetres = base + req.rallongeMetres,
+                    source = "Test",
+                )
+            },
+        )
+        attendreCondition { vm.etat.value.depart != null }
+
+        vm.changerModeSaisie(ModeSaisieTrajet.POINT_PAR_POINT)
+        vm.poserPointSurCarte(p2)
+        attendreCondition { requetes.size == 1 && vm.etat.value.parcours != null }
+        vm.poserPointSurCarte(p3)
+        attendreCondition { requetes.size == 2 && vm.etat.value.pointsParcours.size == 3 }
+        assertEquals(3_500, vm.etat.value.distanceActuelleMetres)
+        assertEquals(listOf(p2), vm.etat.value.pointsPassageCarte)
+
+        // Bascule « Fermer en boucle » : recalcule en boucle fermée avec tous les points
+        vm.basculerFermerEnBoucle()
+        attendreCondition { requetes.size == 3 && vm.etat.value.distanceActuelleMetres == 5_000 }
+        assertTrue(vm.etat.value.fermerEnBoucle)
+        assertTrue(requetes.last().fermerEnBoucle)
+        assertEquals(listOf(paris, p2, p3), requetes.last().points)
+        assertEquals(paris, requetes.last().arrivee)
+        assertNull(vm.etat.value.pointArriveeCarte)
+        assertEquals(listOf(p2, p3), vm.etat.value.pointsPassageCarte)
+
+        // Rallonge +500 m et « Autre détour » conservent tous les points et la fermeture en boucle
+        vm.ajusterRallonge(+GenerateurWaypoints.PAS_RALLONGE_TRAJET_METRES)
+        attendreCondition { requetes.size == 4 && vm.etat.value.distanceActuelleMetres == 5_500 }
+        assertEquals(listOf(paris, p2, p3), requetes.last().points)
+        assertTrue(requetes.last().fermerEnBoucle)
+        assertEquals(500, requetes.last().rallongeMetres)
+
+        vm.autreDetour()
+        attendreCondition { requetes.size == 5 && requetes.last().variante == 1 }
+        assertEquals(listOf(paris, p2, p3), requetes.last().points)
+        assertTrue(requetes.last().fermerEnBoucle)
+        assertEquals(500, requetes.last().rallongeMetres)
+
+        // Ouverture des 4 propositions calibrées sur la boucle rallongée
+        vm.ouvrirPropositions()
+        assertEquals(EtapeTrajetGps.PROPOSITIONS, vm.etat.value.etape)
+        assertEquals(4, vm.etat.value.propositions.size)
+        assertEquals("Boucle · 3 points · +500 m", vm.etat.value.resumeTracePropositions)
+        vm.revenirAuTrajet()
+
+        // Plafond strict à 25 points
+        for (i in 4..RouteurBoucle.MAX_POINTS_ROUTAGE + 3) {
+            vm.poserPointSurCarte(GeometrieGps.deplacer(paris, 200.0 * i, 45.0))
+        }
+        attendreCondition { vm.etat.value.pointsParcours.size == RouteurBoucle.MAX_POINTS_ROUTAGE }
+        assertEquals(RouteurBoucle.MAX_POINTS_ROUTAGE, vm.etat.value.pointsParcours.size)
+        assertTrue(vm.etat.value.limitePointsAtteinte)
+
+        // Annuler le dernier libère une place (24 points)
+        vm.annulerDernierPoint()
+        attendreCondition { vm.etat.value.pointsParcours.size == RouteurBoucle.MAX_POINTS_ROUTAGE - 1 }
+        assertFalse(vm.etat.value.limitePointsAtteinte)
     }
 }

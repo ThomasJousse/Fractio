@@ -6,14 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import fr.fractio.FractioAppli
 import fr.fractio.core.FiltreDeplacementGps
-import fr.fractio.core.GenerateurSeancesPourTrace
 import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.OptionsDosageTrace
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
-import fr.fractio.core.ProfilVitesses
-import fr.fractio.core.PropositionSeanceTrace
 import fr.fractio.gps.CapteurGps
 import fr.fractio.gps.GeocodeurOsm
 import fr.fractio.gps.LieuOsm
@@ -29,10 +26,11 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * Pilote le choix d'une trace GPS point A → point B :
+ * Pilote le choix d'une trace GPS en mode Départ → Arrivée ou Point par point :
  * pré-remplissage du Départ (GPS ou Domicile), recherche d'adresses OSM, pose directe sur la carte,
- * raccourcis Ma position / Domicile, inversion Départ ↔ Destination, calcul automatique du trajet
- * piéton et rallonge par pas de ±500 m avec variante « Autre détour ».
+ * raccourcis Ma position / Domicile, inversion Départ ↔ Destination, ajout jusqu'à 25 points,
+ * fermeture en boucle, calcul automatique du trajet piéton et rallonge par pas de ±500 m avec
+ * variante « Autre détour ».
  */
 class TrajetGpsViewModel(
     private val appli: FractioAppli,
@@ -44,9 +42,9 @@ class TrajetGpsViewModel(
         GeocodeurOsm.rechercher(requete = requete, proximite = proximite)
     },
     private val calculerTrajetRouteur: suspend (RequeteTrajet) -> ParcoursBoucle = { req ->
-        RouteurBoucle.calculerTrajet(
-            depart = req.depart,
-            arrivee = req.arrivee,
+        RouteurBoucle.calculerItinerairePoints(
+            points = req.points,
+            fermerEnBoucle = req.fermerEnBoucle,
             rallongeMetres = req.rallongeMetres,
             variante = req.variante,
             cleOrs = req.cleOrs,
@@ -83,6 +81,7 @@ class TrajetGpsViewModel(
             appli.reglages.domicile.collect { dom ->
                 _etat.update { courant ->
                     val preRemplirDomicile = dom != null &&
+                        !courant.estModePointParPoint &&
                         courant.depart == null &&
                         courant.texteDepart.isBlank() &&
                         !courant.rechercheGpsEnCours &&
@@ -117,6 +116,17 @@ class TrajetGpsViewModel(
         initialiserDepart()
     }
 
+    /** Bascule entre le mode « Départ → Arrivée » et le mode « Point par point » en conservant le départ existant. */
+    fun changerModeSaisie(mode: ModeSaisieTrajet) {
+        if (_etat.value.modeSaisie == mode) return
+        annulerRechercheEnCours()
+        annulerCalculTrajet()
+        _etat.update { it.appliquerChangementMode(mode) }
+        if (_etat.value.pretPourCalcul) {
+            calculerTrajet(delaiMs = 0L)
+        }
+    }
+
     /** Sélectionne quel champ (Départ ou Destination) reçoit la saisie, les raccourcis et l'appui carte. */
     fun selectionnerChampActif(champ: ChampTrajet) {
         if (_etat.value.champActif == champ) return
@@ -140,10 +150,32 @@ class TrajetGpsViewModel(
         lancerRecherche(valeur)
     }
 
+    /** Met à jour le texte de recherche d'adresse pour ajouter un point en mode « Point par point ». */
+    fun modifierTexteAjoutPoint(valeur: String) {
+        if (!_etat.value.estModePointParPoint || _etat.value.limitePointsAtteinte) return
+        _etat.update { it.copy(texteAjoutPoint = valeur) }
+        lancerRecherche(valeur)
+    }
+
+    /** Efface la saisie de recherche d'adresse en mode « Point par point ». */
+    fun effacerTexteAjoutPoint() {
+        annulerRechercheEnCours()
+        _etat.update {
+            it.copy(
+                texteAjoutPoint = "",
+                etatRecherche = EtatRechercheAdresse.Inactive,
+            )
+        }
+    }
+
     /** Relance la recherche d'adresse du champ actif (utile depuis l'état d'erreur). */
     fun relancerRecherche() {
         val courant = _etat.value
-        val texte = if (courant.champActif == ChampTrajet.DEPART) courant.texteDepart else courant.texteDestination
+        val texte = when {
+            courant.estModePointParPoint -> courant.texteAjoutPoint
+            courant.champActif == ChampTrajet.DEPART -> courant.texteDepart
+            else -> courant.texteDestination
+        }
         lancerRecherche(texte, delaiMs = 0L)
     }
 
@@ -152,19 +184,7 @@ class TrajetGpsViewModel(
         annulerRechercheEnCours()
         annulerCalculTrajet()
         _etat.update { courant ->
-            val base = courant.copy(
-                etape = EtapeTrajetGps.TRACE,
-                champActif = champ,
-                etatRecherche = EtatRechercheAdresse.Inactive,
-                parcours = null,
-                propositions = emptyList(),
-                distanceDirecteMetres = null,
-                rallongeMetres = 0,
-                varianteDetour = 0,
-                calculTrajetEnCours = false,
-                messageChargementTrajet = null,
-                erreurTrajet = null,
-            )
+            val base = courant.reinitialiserParcours().copy(champActif = champ)
             when (champ) {
                 ChampTrajet.DEPART -> base.copy(depart = null, texteDepart = "")
                 ChampTrajet.DESTINATION -> base.copy(destination = null, texteDestination = "")
@@ -172,7 +192,50 @@ class TrajetGpsViewModel(
         }
     }
 
-    /** Applique un lieu issu de la recherche OSM sur le champ actif. */
+    /** Retire le dernier point posé en mode « Point par point » et recalcule si au moins 2 points restent. */
+    fun annulerDernierPoint() {
+        val courant = _etat.value
+        if (!courant.estModePointParPoint || courant.pointsParcours.isEmpty()) return
+        annulerRechercheEnCours()
+        annulerCalculTrajet()
+        val restants = courant.pointsParcours.dropLast(1)
+        _etat.update { it.reinitialiserParcours().copy(pointsParcours = restants) }
+        if (restants.size >= 2) {
+            calculerTrajet(delaiMs = 0L)
+        }
+    }
+
+    /** Efface tous les points posés en mode « Point par point » et réinitialise le trajet. */
+    fun effacerPointsParcours() {
+        val courant = _etat.value
+        if (!courant.estModePointParPoint) return
+        if (courant.pointsParcours.isEmpty() && courant.texteAjoutPoint.isEmpty()) return
+        annulerRechercheEnCours()
+        annulerCalculTrajet()
+        _etat.update { it.reinitialiserParcours().copy(pointsParcours = emptyList(), texteAjoutPoint = "") }
+    }
+
+    /** Active ou désactive « Fermer en boucle » en mode « Point par point » et recalcule automatiquement. */
+    fun basculerFermerEnBoucle() {
+        val courant = _etat.value
+        if (!courant.estModePointParPoint) return
+        annulerCalculTrajet()
+        _etat.update {
+            it.copy(
+                etape = EtapeTrajetGps.TRACE,
+                fermerEnBoucle = !it.fermerEnBoucle,
+                distanceDirecteMetres = null,
+                rallongeMetres = 0,
+                varianteDetour = 0,
+                erreurTrajet = null,
+            )
+        }
+        if (_etat.value.pretPourCalcul) {
+            calculerTrajet(delaiMs = 0L)
+        }
+    }
+
+    /** Applique un lieu issu de la recherche OSM sur le champ actif ou l'ajoute au parcours point par point. */
     fun selectionnerLieu(lieu: LieuOsm) {
         val point = PointTrajet(
             point = lieu.point,
@@ -180,10 +243,14 @@ class TrajetGpsViewModel(
             detail = lieu.detail,
             origine = OriginePoint.ADRESSE,
         )
-        appliquerPoint(_etat.value.champActif, point)
+        if (_etat.value.estModePointParPoint) {
+            ajouterPointParcours(point)
+        } else {
+            appliquerPoint(_etat.value.champActif, point)
+        }
     }
 
-    /** Pose un point par appui direct sur la carte pour le champ actif. */
+    /** Pose un point par appui direct sur la carte pour le champ actif ou l'ajoute en mode « Point par point ». */
     fun poserPointSurCarte(point: PointGps) {
         if (!FiltreDeplacementGps.estPointValide(point)) return
         val detail = String.format(Locale.FRANCE, "%.4f, %.4f", point.lat, point.lon)
@@ -193,11 +260,17 @@ class TrajetGpsViewModel(
             detail = detail,
             origine = OriginePoint.CARTE,
         )
-        appliquerPoint(_etat.value.champActif, choix)
+        if (_etat.value.estModePointParPoint) {
+            ajouterPointParcours(choix)
+        } else {
+            appliquerPoint(_etat.value.champActif, choix)
+        }
     }
 
-    /** Applique le raccourci « Ma position » sur [champ] (le champ actif par défaut). */
+    /** Applique le raccourci « Ma position » sur [champ] (ou l'ajoute en mode « Point par point »). */
     fun utiliserMaPosition(champ: ChampTrajet = _etat.value.champActif) {
+        val courant = _etat.value
+        if (courant.estModePointParPoint && courant.limitePointsAtteinte) return
         _etat.update { it.copy(champActif = champ, erreurGps = null) }
         if (!_etat.value.permissionGps) {
             _etat.update {
@@ -205,6 +278,7 @@ class TrajetGpsViewModel(
             }
             return
         }
+        val modePointParPoint = courant.estModePointParPoint
         jobGps?.cancel()
         jobGps = viewModelScope.launch {
             _etat.update { it.copy(rechercheGpsEnCours = true, erreurGps = null) }
@@ -212,10 +286,12 @@ class TrajetGpsViewModel(
                 val pt = lirePositionGps(appli) ?: _etat.value.positionGps
                 if (pt != null && FiltreDeplacementGps.estPointValide(pt)) {
                     _etat.update { it.copy(positionGps = pt) }
-                    appliquerPoint(
-                        champ = champ,
-                        point = PointTrajet(pt, LIBELLE_MA_POSITION, origine = OriginePoint.POSITION_GPS),
-                    )
+                    val choix = PointTrajet(pt, LIBELLE_MA_POSITION, origine = OriginePoint.POSITION_GPS)
+                    if (modePointParPoint && _etat.value.estModePointParPoint) {
+                        ajouterPointParcours(choix)
+                    } else if (!modePointParPoint && !_etat.value.estModePointParPoint) {
+                        appliquerPoint(champ = champ, point = choix)
+                    }
                 } else {
                     _etat.update {
                         it.copy(erreurGps = "Position GPS introuvable pour l'instant. Cherche une adresse ou touche la carte.")
@@ -234,13 +310,16 @@ class TrajetGpsViewModel(
         }
     }
 
-    /** Applique le raccourci « Domicile » sur [champ] si un domicile est enregistré. */
+    /** Applique le raccourci « Domicile » sur [champ] (ou l'ajoute en mode « Point par point »). */
     fun utiliserDomicile(champ: ChampTrajet = _etat.value.champActif) {
-        val dom = _etat.value.domicile ?: return
-        appliquerPoint(
-            champ = champ,
-            point = PointTrajet(dom, LIBELLE_DOMICILE, origine = OriginePoint.DOMICILE),
-        )
+        val courant = _etat.value
+        val dom = courant.domicile ?: return
+        val choix = PointTrajet(dom, LIBELLE_DOMICILE, origine = OriginePoint.DOMICILE)
+        if (courant.estModePointParPoint) {
+            ajouterPointParcours(choix)
+        } else {
+            appliquerPoint(champ = champ, point = choix)
+        }
     }
 
     /** Met à jour l'état de l'autorisation GPS après le dialogue système Android. */
@@ -254,46 +333,27 @@ class TrajetGpsViewModel(
             }
             return
         }
+        val courant = _etat.value
+        if (courant.estModePointParPoint) {
+            if (cibleSiAccordee != null || courant.pointsParcours.isEmpty()) {
+                utiliserMaPosition()
+            }
+            return
+        }
         when {
             cibleSiAccordee != null -> utiliserMaPosition(cibleSiAccordee)
-            _etat.value.depart == null || _etat.value.depart?.origine == OriginePoint.DOMICILE ->
+            courant.depart == null || courant.depart.origine == OriginePoint.DOMICILE ->
                 utiliserMaPosition(ChampTrajet.DEPART)
         }
     }
 
     /** Inverse Départ ↔ Destination et recalcule automatiquement le trajet si les deux points existent. */
     fun inverserDepartDestination() {
-        val courant = _etat.value
-        if (!courant.peutInverser) return
+        if (!_etat.value.peutInverser) return
         annulerRechercheEnCours()
         annulerCalculTrajet()
-        val nouveauDepart = courant.destination
-        val nouvelleDestination = courant.depart
-        val nouveauChamp = when {
-            nouveauDepart == null -> ChampTrajet.DEPART
-            nouvelleDestination == null -> ChampTrajet.DESTINATION
-            else -> courant.champActif
-        }
-        _etat.update {
-            it.copy(
-                etape = EtapeTrajetGps.TRACE,
-                depart = nouveauDepart,
-                destination = nouvelleDestination,
-                texteDepart = courant.texteDestination,
-                texteDestination = courant.texteDepart,
-                champActif = nouveauChamp,
-                etatRecherche = EtatRechercheAdresse.Inactive,
-                parcours = null,
-                propositions = emptyList(),
-                distanceDirecteMetres = null,
-                rallongeMetres = 0,
-                varianteDetour = 0,
-                calculTrajetEnCours = false,
-                messageChargementTrajet = null,
-                erreurTrajet = null,
-            )
-        }
-        if (nouveauDepart != null && nouvelleDestination != null) {
+        _etat.update { it.appliquerInversion() }
+        if (_etat.value.pretPourCalcul) {
             calculerTrajet(delaiMs = 0L)
         }
     }
@@ -385,19 +445,6 @@ class TrajetGpsViewModel(
         }
     }
 
-    private fun genererPropositionsSiPret(
-        parcours: ParcoursBoucle?,
-        profil: ProfilVitesses,
-        options: OptionsDosageTrace,
-    ): List<PropositionSeanceTrace> {
-        val distance = parcours?.distanceTotaleMetres ?: return emptyList()
-        return GenerateurSeancesPourTrace.generer(
-            distanceMetres = distance,
-            profilVitesses = profil,
-            options = options,
-        )
-    }
-
     private fun initialiserDepart() {
         val courant = _etat.value
         if (courant.permissionGps) {
@@ -407,12 +454,16 @@ class TrajetGpsViewModel(
                     val pt = lirePositionGps(appli)
                     if (pt != null && FiltreDeplacementGps.estPointValide(pt)) {
                         _etat.update { c ->
-                            if (c.depart != null || c.texteDepart.isNotBlank()) {
-                                c.copy(positionGps = pt)
-                            } else {
-                                c.copy(
+                            val pointGps = PointTrajet(pt, LIBELLE_MA_POSITION, origine = OriginePoint.POSITION_GPS)
+                            when {
+                                c.estModePointParPoint && c.pointsParcours.isEmpty() -> c.copy(
                                     positionGps = pt,
-                                    depart = PointTrajet(pt, LIBELLE_MA_POSITION, origine = OriginePoint.POSITION_GPS),
+                                    pointsParcours = listOf(pointGps),
+                                )
+                                c.depart != null || c.texteDepart.isNotBlank() -> c.copy(positionGps = pt)
+                                else -> c.copy(
+                                    positionGps = pt,
+                                    depart = pointGps,
                                     texteDepart = LIBELLE_MA_POSITION,
                                     champActif = ChampTrajet.DESTINATION,
                                 )
@@ -460,22 +511,21 @@ class TrajetGpsViewModel(
         }
     }
 
-    private fun appliquerPoint(champ: ChampTrajet, point: PointTrajet) {
+    private fun ajouterPointParcours(point: PointTrajet) {
         annulerRechercheEnCours()
-        _etat.update { courant ->
-            val nouveauDepart = if (champ == ChampTrajet.DEPART) point else courant.depart
-            val nouvelleDestination = if (champ == ChampTrajet.DESTINATION) point else courant.destination
-            val prochainChamp = when {
-                champ == ChampTrajet.DEPART && nouvelleDestination == null -> ChampTrajet.DESTINATION
-                champ == ChampTrajet.DESTINATION && nouveauDepart == null -> ChampTrajet.DEPART
-                else -> champ
+        if (_etat.value.limitePointsAtteinte) {
+            _etat.update {
+                it.copy(
+                    texteAjoutPoint = "",
+                    etatRecherche = EtatRechercheAdresse.Inactive,
+                )
             }
+            return
+        }
+        _etat.update { courant ->
             courant.copy(
-                depart = nouveauDepart,
-                destination = nouvelleDestination,
-                texteDepart = if (champ == ChampTrajet.DEPART) point.libelle else courant.texteDepart,
-                texteDestination = if (champ == ChampTrajet.DESTINATION) point.libelle else courant.texteDestination,
-                champActif = prochainChamp,
+                pointsParcours = courant.pointsParcours + point,
+                texteAjoutPoint = "",
                 etatRecherche = EtatRechercheAdresse.Inactive,
                 erreurGps = null,
                 distanceDirecteMetres = null,
@@ -484,6 +534,14 @@ class TrajetGpsViewModel(
                 erreurTrajet = null,
             )
         }
+        if (_etat.value.pretPourCalcul) {
+            calculerTrajet(delaiMs = 0L)
+        }
+    }
+
+    private fun appliquerPoint(champ: ChampTrajet, point: PointTrajet) {
+        annulerRechercheEnCours()
+        _etat.update { it.appliquerPointChamp(champ, point) }
         if (_etat.value.pretPourCalcul) {
             calculerTrajet(delaiMs = 0L)
         }
@@ -527,14 +585,21 @@ class TrajetGpsViewModel(
     }
 
     private fun calculerTrajet(delaiMs: Long) {
-        val depart = _etat.value.depart?.point ?: return
-        val destination = _etat.value.destination?.point ?: return
+        val etatCourant = _etat.value
+        val cible = etatCourant.extraireCibleCalcul() ?: return
+        val pointsRequete = cible.points
+        val fermerEnBoucle = cible.fermerEnBoucle
         annulerCalculTrajet()
         val id = ++requeteTrajetId
 
-        val distanceVolOiseau = GeometrieGps.distanceMetres(depart, destination)
-        val rallongeInitiale = _etat.value.rallongeMetres
+        val distanceVolOiseau = GeometrieGps.longueurTraceMetres(pointsRequete)
+        val rallongeInitiale = etatCourant.rallongeMetres
         if (distanceVolOiseau < SEUIL_POINTS_CONFONDUS_METRES && rallongeInitiale == 0) {
+            val msg = if (etatCourant.estModePointParPoint) {
+                "Les points choisis sont au même endroit : place un autre point ou ajoute +500 m."
+            } else {
+                "Départ et destination sont au même endroit : choisis un autre point ou ajoute +500 m."
+            }
             _etat.update {
                 it.copy(
                     parcours = null,
@@ -542,11 +607,14 @@ class TrajetGpsViewModel(
                     distanceDirecteMetres = 0,
                     calculTrajetEnCours = false,
                     messageChargementTrajet = null,
-                    erreurTrajet = "Départ et destination sont au même endroit : choisis un autre point ou ajoute +500 m.",
+                    erreurTrajet = msg,
                 )
             }
             return
         }
+
+        val departRequete = pointsRequete.first()
+        val arriveeRequete = if (fermerEnBoucle) departRequete else pointsRequete.last()
 
         jobTrajet = viewModelScope.launch {
             _etat.update { it.copy(erreurTrajet = null) }
@@ -556,10 +624,10 @@ class TrajetGpsViewModel(
             val rallonge = courant.rallongeMetres
             val variante = courant.varianteDetour
             val directe = courant.distanceDirecteMetres
-            val messageChargement = if (rallonge > 0) {
-                "Calcul du détour (+${GeometrieGps.formaterDistance(rallonge)})…"
-            } else {
-                "Calcul du trajet piéton…"
+            val messageChargement = when {
+                rallonge > 0 -> "Calcul du détour (+${GeometrieGps.formaterDistance(rallonge)})…"
+                fermerEnBoucle -> "Calcul de la boucle piétonne…"
+                else -> "Calcul du trajet piéton…"
             }
             _etat.update {
                 it.copy(
@@ -570,12 +638,14 @@ class TrajetGpsViewModel(
             try {
                 val resultat = calculerTrajetRouteur(
                     RequeteTrajet(
-                        depart = depart,
-                        arrivee = destination,
+                        depart = departRequete,
+                        arrivee = arriveeRequete,
                         rallongeMetres = rallonge,
                         variante = variante,
                         cleOrs = appli.reglages.cleOrs,
                         distanceDirecteMetres = directe,
+                        points = pointsRequete,
+                        fermerEnBoucle = fermerEnBoucle,
                     ),
                 )
                 if (id == requeteTrajetId) {

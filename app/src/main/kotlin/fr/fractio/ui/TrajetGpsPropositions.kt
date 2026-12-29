@@ -155,15 +155,8 @@ private fun BandeauRecapitulatifTrajet(
     parcours: ParcoursBoucle,
     onModifierTrajet: () -> Unit,
 ) {
-    val depart = etat.depart?.libelle ?: "Départ"
-    val destination = etat.destination?.libelle ?: "Destination"
     val distance = GeometrieGps.formaterDistance(parcours.distanceTotaleMetres)
-    val sousTitre = buildString {
-        append("$depart → $destination")
-        if (etat.rallongeActive) {
-            append(" · +${GeometrieGps.formaterDistance(etat.rallongeMetres)}")
-        }
-    }
+    val sousTitre = etat.resumeTracePropositions
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,

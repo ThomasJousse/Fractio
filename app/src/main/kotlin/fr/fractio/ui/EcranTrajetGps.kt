@@ -107,10 +107,13 @@ fun EcranTrajetGps(
                             maxLines = 1,
                         )
                         Text(
-                            if (etat.etape == EtapeTrajetGps.PROPOSITIONS) {
-                                "4 propositions calibrées sur ta trace"
-                            } else {
-                                "Choisis ton parcours de départ à destination"
+                            when {
+                                etat.etape == EtapeTrajetGps.PROPOSITIONS ->
+                                    "4 propositions calibrées sur ta trace"
+                                etat.estModePointParPoint ->
+                                    "Trace ton parcours point par point sur la carte"
+                                else ->
+                                    "Choisis ton parcours de départ à destination"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = Washi.sumiDoux,
@@ -137,8 +140,11 @@ fun EcranTrajetGps(
                 ) {
                     PanneauSaisieTrajet(
                         etat = etat,
+                        onChangerMode = viewModel::changerModeSaisie,
                         onSelectionnerChamp = viewModel::selectionnerChampActif,
                         onModifierTexte = viewModel::modifierTexte,
+                        onModifierTexteAjoutPoint = viewModel::modifierTexteAjoutPoint,
+                        onEffacerTexteAjoutPoint = viewModel::effacerTexteAjoutPoint,
                         onEffacerChamp = viewModel::effacerChamp,
                         onInverser = viewModel::inverserDepartDestination,
                         onMaPosition = {
@@ -149,6 +155,9 @@ fun EcranTrajetGps(
                             }
                         },
                         onDomicile = { viewModel.utiliserDomicile(etat.champActif) },
+                        onAnnulerDernierPoint = viewModel::annulerDernierPoint,
+                        onEffacerPoints = viewModel::effacerPointsParcours,
+                        onBasculerFermerEnBoucle = viewModel::basculerFermerEnBoucle,
                         onSelectionnerLieu = viewModel::selectionnerLieu,
                         onRelancerRecherche = viewModel::relancerRecherche,
                     )
