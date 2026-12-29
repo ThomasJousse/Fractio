@@ -60,6 +60,7 @@ import fr.fractio.ui.EcranProgrammes
 import fr.fractio.ui.EcranReglages
 import fr.fractio.ui.EcranSeances
 import fr.fractio.ui.EcranSortie
+import fr.fractio.ui.EcranTrajetGps
 import fr.fractio.ui.ThemeFractio
 import fr.fractio.ui.autorisee
 import fr.fractio.ui.autorisationsSortie
@@ -230,6 +231,10 @@ private fun AppFractio() {
             onRetour = { destination = dest.retour },
             onLancer = lancerSortie,
         )
+        is Destination.TrajetGps -> EcranTrajetGps(
+            ouverture = dest.ouverture,
+            onRetour = { destination = Destination.Onglets(Onglet.SEANCES) },
+        )
         is Destination.Editeur -> EcranEditeur(
             seanceId = dest.seanceId,
             ouverture = dest.ouverture,
@@ -292,6 +297,10 @@ private fun AppFractio() {
                     Onglet.SEANCES -> EcranSeances(
                         onOuvrir = ouvrirSeance,
                         onDemarrer = demarrer,
+                        onPartirTrajetGps = {
+                            ouvertures++
+                            destination = Destination.TrajetGps(ouvertures)
+                        },
                         onVoirProgrammes = { destination = Destination.Onglets(Onglet.PROGRAMMES) },
                         modifier = m,
                     )

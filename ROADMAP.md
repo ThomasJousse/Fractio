@@ -14,10 +14,10 @@
 - [x] Ajouter des tests unitaires/Robolectric dans `:app` (parseurs géocodage, routage A→B, marqueur arrivée distinct, recalcul vers la vraie destination) et vérifier le build, detekt et les tests.
 
 ## Lot 3 — Écran de choix de la trace GPS (Départ, Destination, carte et rallonge)
-- [ ] Ajouter la nouvelle destination de navigation dans `Navigation.kt` / `MainActivity.kt` et une carte d'accès bien visible en haut de `EcranSeances` (« Partir d'un trajet GPS ») tout en gardant les 4 onglets actuels.
-- [ ] Créer le ViewModel et l'étape 1 de l'écran permettant de choisir Départ (pré-rempli Ma position GPS ou Domicile) et Destination par recherche d'adresse/lieu OU par appui direct sur la carte, avec raccourcis Ma position / Domicile et inversion Départ ↔ Destination.
-- [ ] Calculer automatiquement le trajet piéton dès que Départ et Destination sont définis, afficher la distance directe et actuelle, et proposer l'option de rajouter de la distance par pas de ±500 m (sans descendre sous le trajet direct) ainsi qu'un bouton « Autre détour » quand une rallonge est active.
-- [ ] Gérer les 4 états UI (chargement, succès, vide, erreur), l'accessibilité de base, les autorisations GPS si besoin, et couvrir le ViewModel et l'étape 1 par des tests dans `:app`.
+- [x] Ajouter la nouvelle destination de navigation dans `Navigation.kt` / `MainActivity.kt` et une carte d'accès bien visible en haut de `EcranSeances` (« Partir d'un trajet GPS ») tout en gardant les 4 onglets actuels.
+- [x] Créer le ViewModel et l'étape 1 de l'écran permettant de choisir Départ (pré-rempli Ma position GPS ou Domicile) et Destination par recherche d'adresse/lieu OU par appui direct sur la carte, avec raccourcis Ma position / Domicile et inversion Départ ↔ Destination.
+- [x] Calculer automatiquement le trajet piéton dès que Départ et Destination sont définis, afficher la distance directe et actuelle, et proposer l'option de rajouter de la distance par pas de ±500 m (sans descendre sous le trajet direct) ainsi qu'un bouton « Autre détour » quand une rallonge est active.
+- [x] Gérer les 4 états UI (chargement, succès, vide, erreur), l'accessibilité de base, les autorisations GPS si besoin, et couvrir le ViewModel et l'étape 1 par des tests dans `:app`.
 
 ## Lot 4 — Propositions de séances calibrées sur la trace et lancement guidé
 - [ ] Implémenter l'étape 2 du flux affichant les 4 séances construites sur mesure pour la distance de la trace choisie (durée, distance estimée, Frise des allures, détail Échauffement / Corps / Retour au calme).

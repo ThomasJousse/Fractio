@@ -1,6 +1,7 @@
 package fr.fractio.ui
 
 import android.util.Log
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +20,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -47,7 +50,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,6 +71,7 @@ fun EcranSeances(
     onOuvrir: (String) -> Unit,
     onDemarrer: (Seance) -> Unit,
     modifier: Modifier = Modifier,
+    onPartirTrajetGps: (() -> Unit)? = null,
     onVoirProgrammes: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -125,6 +131,14 @@ fun EcranSeances(
                     fond = Washi.sakuraPale,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (onPartirTrajetGps != null) {
+                item(key = "trajet-gps") {
+                    CarteAccesTrajetGps(
+                        onClick = onPartirTrajetGps,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
             }
             when {
                 liste == null -> item(key = "chargement") {
@@ -272,6 +286,53 @@ private fun CarteSeance(
             }
             Spacer(Modifier.height(14.dp))
             Frise(etapes, Modifier.padding(end = 8.dp), hauteur = 14.dp)
+        }
+    }
+}
+
+@Composable
+private fun CarteAccesTrajetGps(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = Washi.mizuPale, contentColor = Washi.sumi),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).background(Washi.mizu),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.Place,
+                    contentDescription = null,
+                    tint = Washi.mizuFonce,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Partir d'un trajet GPS",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "Choisis un départ et une arrivée, avec séance calibrée sur la distance",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Washi.sumiDoux,
+                )
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Washi.sumiDoux,
+            )
         }
     }
 }

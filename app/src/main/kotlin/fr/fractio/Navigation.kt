@@ -14,6 +14,7 @@ internal sealed interface Destination {
     data class Editeur(val seanceId: String, val ouverture: Int, val ongletOrigine: Onglet = Onglet.SEANCES) : Destination
     data class DetailPlan(val planId: String) : Destination
     data class DepartBoucle(val seanceId: String, val ouverture: Int, val retour: Destination) : Destination
+    data class TrajetGps(val ouverture: Int) : Destination
 }
 
 internal fun encoderDestination(destination: Destination): List<String> = when (destination) {
@@ -21,6 +22,7 @@ internal fun encoderDestination(destination: Destination): List<String> = when (
     is Destination.Editeur -> listOf("editeur", destination.seanceId, destination.ouverture.toString(), destination.ongletOrigine.name)
     is Destination.DetailPlan -> listOf("detail_plan", destination.planId)
     is Destination.DepartBoucle -> listOf("depart_boucle", destination.seanceId, destination.ouverture.toString()) + encoderDestination(destination.retour)
+    is Destination.TrajetGps -> listOf("trajet_gps", destination.ouverture.toString())
 }
 
 internal fun decoderDestination(liste: List<String>): Destination = when (liste.firstOrNull()) {
@@ -41,6 +43,10 @@ internal fun decoderDestination(liste: List<String>): Destination = when (liste.
         val id = liste.getOrNull(1) ?: return Destination.Onglets()
         val ouverture = liste.getOrNull(2)?.toIntOrNull() ?: 0
         Destination.DepartBoucle(id, ouverture, decoderDestination(liste.drop(3)))
+    }
+    "trajet_gps" -> {
+        val ouverture = liste.getOrNull(1)?.toIntOrNull() ?: 0
+        Destination.TrajetGps(ouverture)
     }
     else -> Destination.Onglets()
 }
