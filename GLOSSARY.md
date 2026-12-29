@@ -75,11 +75,15 @@ Les vitesses estimées (en km/h) pour chacune des 5 allures, réglables manuelle
 _Avoid_: Allure cible, barème
 
 **Boucle GPS**:
-Un parcours piéton optionnel partant et revenant au point de départ (ou au domicile), dimensionné d'après la séance et guidé à la voix. Les étapes restent strictement définies en durée.
+Un parcours piéton optionnel partant et revenant au point de départ (ou au domicile), dimensionné d'après la séance, guidé à la voix et personnalisable par points de passage sur la carte. Les étapes restent strictement définies en durée.
 _Avoid_: Étape en distance, tracé obligatoire
 
+**Point de passage**:
+Un point posé manuellement sur la carte (affiché par une pastille numérotée) par lequel une boucle GPS ou un trajet GPS passe obligatoirement avant de poursuivre ou de revenir au départ.
+_Avoid_: Waypoint, épingle, jalon
+
 **Trajet GPS**:
-Un parcours piéton point A → point B choisi avant la séance (par recherche d'adresse ou appui sur la carte), à partir duquel Fractio propose 4 séances calibrées sur la distance du tracé et guidées vers la destination.
+Un parcours piéton (départ → destination ou tracé point par point, ouvert ou fermé en boucle) choisi avant la séance par recherche d'adresse ou appui sur la carte, à partir duquel Fractio propose 4 séances calibrées sur la distance du tracé et guidées.
 _Avoid_: Itinéraire libre, route
 
 **Rallonge**:

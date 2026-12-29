@@ -59,13 +59,14 @@ fun EcranDepartBoucle(
     ouverture: Int = 0,
     onRetour: () -> Unit,
     onLancer: (Seance, ParcoursBoucle?) -> Unit,
+    vm: DepartBoucleViewModel? = null,
 ) {
     val context = LocalContext.current
     val appli = context.appli
-    val vm: DepartBoucleViewModel = viewModel(key = "depart-boucle-$seanceId-$ouverture") {
+    val viewModel = vm ?: viewModel(key = "depart-boucle-$seanceId-$ouverture") {
         DepartBoucleViewModel(appli, seanceId)
     }
-    val etat by vm.etat.collectAsStateWithLifecycle()
+    val etat by viewModel.etat.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var afficherFavoris by remember { mutableStateOf(false) }
     var afficherEnregistrer by remember { mutableStateOf(false) }
@@ -73,7 +74,7 @@ fun EcranDepartBoucle(
     LaunchedEffect(etat.messageInfo) {
         val msg = etat.messageInfo ?: return@LaunchedEffect
         snackbar.showSnackbar(msg)
-        vm.effacerMessageInfo()
+        viewModel.effacerMessageInfo()
     }
 
     if (etat.chargee && etat.seance == null) {
@@ -82,7 +83,7 @@ fun EcranDepartBoucle(
     }
 
     val demanderGps = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        vm.mettreAJourPermissionGps(CapteurGps.autorisationAccordee(context))
+        viewModel.mettreAJourPermissionGps(CapteurGps.autorisationAccordee(context))
     }
 
     BackHandler(onBack = onRetour)
@@ -132,6 +133,7 @@ fun EcranDepartBoucle(
                     )
                 },
                 onOuvrirFavoris = { afficherFavoris = true },
+                onAppuiCarte = viewModel::ajouterPointPassage,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
 
@@ -143,18 +145,20 @@ fun EcranDepartBoucle(
                 )
             }
 
-            if (etat.permissionGps || etat.domicile != null) {
+            if (etat.permissionGps || etat.domicile != null || etat.depart != null || etat.pointsPassage.isNotEmpty()) {
                 PanneauPilotageBoucle(
                     etat = etat,
-                    onChoisirCap = vm::choisirCap,
-                    onInverserSens = vm::inverserSens,
-                    onAjusterDistance = vm::ajusterDistance,
+                    onChoisirCap = viewModel::choisirCap,
+                    onInverserSens = viewModel::inverserSens,
+                    onAjusterDistance = viewModel::ajusterDistance,
+                    onRetirerDernierPoint = viewModel::retirerDernierPointPassage,
+                    onEffacerPoints = viewModel::effacerPointsPassage,
                 )
             }
 
             BandeauResultatBoucle(
                 etat = etat,
-                onAutreBoucle = { vm.calculerBoucle(nouveauCap = true) },
+                onAutreBoucle = { viewModel.calculerBoucle(nouveauCap = true) },
                 onEnregistrerBoucle = { afficherEnregistrer = true },
                 onOuvrirFavoris = { afficherFavoris = true },
             )
@@ -185,7 +189,7 @@ fun EcranDepartBoucle(
                 nomInitial = BouclesFavorites.nomParDefaut(parcours, etat.seance?.nom),
                 distanceMetres = parcours.distanceTotaleMetres,
                 onConfirmer = { nom ->
-                    vm.enregistrerBoucleCourante(nom)
+                    viewModel.enregistrerBoucleCourante(nom)
                     afficherEnregistrer = false
                 },
                 onFermer = { afficherEnregistrer = false },
@@ -197,8 +201,8 @@ fun EcranDepartBoucle(
         DialogueChoisirBoucleFavorite(
             boucles = etat.bouclesFavorites,
             activeId = etat.boucleFavoriteActiveId,
-            onSelectionner = vm::selectionnerBoucleFavorite,
-            onSupprimer = { vm.supprimerBoucleFavorite(it.id) },
+            onSelectionner = viewModel::selectionnerBoucleFavorite,
+            onSupprimer = { viewModel.supprimerBoucleFavorite(it.id) },
             onFermer = { afficherFavoris = false },
         )
     }

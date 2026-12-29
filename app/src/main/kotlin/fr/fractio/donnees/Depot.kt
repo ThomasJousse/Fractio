@@ -11,6 +11,7 @@ import fr.fractio.core.BoucleFavorite
 import fr.fractio.core.Catalogue
 import fr.fractio.core.FichierSauvegarde
 import fr.fractio.core.ParcoursBoucle
+import fr.fractio.core.PointGps
 import fr.fractio.core.RessentiSortie
 import fr.fractio.core.ResultatImport
 import fr.fractio.core.Sauvegarde
@@ -120,6 +121,24 @@ class Depot(
     )
 
     suspend fun supprimerSortie(id: String) = sortieDao.supprimer(id)
+
+    /** Retourne les tracés GPS des [limite] dernières sorties du journal disposant d'un tracé (réel ou guidé). */
+    suspend fun tracesRecentesJournal(limite: Int = MAX_TRACES_RECENTES_JOURNAL): List<List<PointGps>> {
+        if (limite <= 0) return emptyList()
+        val traces = ArrayList<List<PointGps>>(limite)
+        for (entite in sortieDao.liste()) {
+            if (traces.size >= limite) break
+            val stats = entite.versSortie().stats ?: continue
+            val trace = when {
+                stats.trace.size >= 2 -> stats.trace
+                stats.traceAllures.size >= 2 -> stats.traceAllures.map { it.point }
+                (stats.parcoursGuide?.points?.size ?: 0) >= 2 -> stats.parcoursGuide!!.points
+                else -> emptyList()
+            }
+            if (trace.size >= 2) traces += trace
+        }
+        return traces
+    }
 
     suspend fun enregistrerBoucleFavorite(boucle: BoucleFavorite) = boucleDao.enregistrer(boucle.versEntite())
 
@@ -237,6 +256,7 @@ class Depot(
         private const val TAG = "FractioDepot"
         private const val PREFS_TEMPORAIRES = "seances_temporaires"
         private const val MAX_TEMPORAIRES = 20
+        const val MAX_TRACES_RECENTES_JOURNAL = 5
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

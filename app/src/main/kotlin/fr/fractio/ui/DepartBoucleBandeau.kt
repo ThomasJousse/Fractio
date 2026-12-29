@@ -37,14 +37,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import fr.fractio.core.GeometrieGps
+import fr.fractio.core.PointGps
 import fr.fractio.gps.CarteBoucle
 
-/** Zone carte de l'écran de départ : demande GPS, carte interactive, badge favori/domicile et chargement. */
+/** Zone carte de l'écran de départ : demande GPS, carte interactive, points de passage, badge favori/domicile et chargement. */
 @Composable
 internal fun ZoneCarteDepart(
     etat: EtatDepartBoucle,
     onDemanderGps: () -> Unit,
     onOuvrirFavoris: () -> Unit,
+    onAppuiCarte: (PointGps) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -89,7 +91,14 @@ internal fun ZoneCarteDepart(
                     }
                 }
             } else {
-                CarteBoucle(parcours = etat.parcours, position = etat.depart, modifier = Modifier.fillMaxSize())
+                CarteBoucle(
+                    parcours = etat.parcours,
+                    position = etat.depart,
+                    pointDepart = etat.depart,
+                    pointsPassage = etat.pointsPassage,
+                    onAppuiCarte = onAppuiCarte,
+                    modifier = Modifier.fillMaxSize(),
+                )
                 val active = etat.boucleFavoriteActive
                 if (active != null) {
                     Surface(
@@ -117,6 +126,29 @@ internal fun ZoneCarteDepart(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
+                }
+                val conseilPassages = when {
+                    etat.limitePointsPassageAtteinte ->
+                        "Limite de ${EtatDepartBoucle.MAX_POINTS_PASSAGE} passages atteinte"
+                    etat.pointsPassage.isEmpty() ->
+                        "Touche la carte pour ajouter un passage"
+                    else -> {
+                        val nb = etat.pointsPassage.size
+                        "$nb ${if (nb == 1) "passage" else "passages"} · touche pour ajouter"
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Washi.papierClair.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp),
+                ) {
+                    Text(
+                        conseilPassages,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Washi.sumi,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
                 }
                 etat.chargement?.let { msg ->
                     Box(
@@ -166,10 +198,15 @@ internal fun BandeauResultatBoucle(
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        if (estFavorite) {
-                            "Enregistrée hors-ligne · ${parcours.instructions.size} repères"
-                        } else {
-                            "${parcours.instructions.size} repères · guidage vocal avec noms de rues"
+                        when {
+                            estFavorite ->
+                                "Enregistrée hors-ligne · ${parcours.instructions.size} repères"
+                            etat.pointsPassage.isNotEmpty() -> {
+                                val nb = etat.pointsPassage.size
+                                "$nb ${if (nb == 1) "passage" else "passages"} · ${parcours.instructions.size} repères · guidage vocal"
+                            }
+                            else ->
+                                "${parcours.instructions.size} repères · guidage vocal avec noms de rues"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Washi.sumiDoux,

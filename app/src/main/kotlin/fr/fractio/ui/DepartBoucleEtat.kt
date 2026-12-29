@@ -15,6 +15,8 @@ data class RequeteBoucle(
     val cleOrs: String,
     val capDegres: Double?,
     val sensHoraire: Boolean?,
+    val pointsPassage: List<PointGps> = emptyList(),
+    val tracesDejaVues: List<List<PointGps>> = emptyList(),
 )
 
 /** État complet de l'écran de préparation d'une boucle GPS avant le départ. */
@@ -29,6 +31,9 @@ data class EtatDepartBoucle(
     val domicile: PointGps? = null,
     val depart: PointGps? = null,
     val utiliseDomicile: Boolean = false,
+    val pointsPassage: List<PointGps> = emptyList(),
+    val tracesSession: List<List<PointGps>> = emptyList(),
+    val tracesJournal: List<List<PointGps>> = emptyList(),
     val parcours: ParcoursBoucle? = null,
     val chargement: String? = null,
     val erreur: String? = null,
@@ -38,6 +43,18 @@ data class EtatDepartBoucle(
 ) {
     val boucleFavoriteActive: BoucleFavorite?
         get() = bouclesFavorites.firstOrNull { it.id == boucleFavoriteActiveId }
+
+    val tracesDejaVues: List<List<PointGps>>
+        get() = tracesSession + tracesJournal
+
+    val limitePointsPassageAtteinte: Boolean
+        get() = pointsPassage.size >= MAX_POINTS_PASSAGE
+
+    val peutAjouterPointPassage: Boolean
+        get() = !limitePointsPassageAtteinte
+
+    val peutRetirerPointPassage: Boolean
+        get() = pointsPassage.isNotEmpty()
 
     val distanceCibleMetres: Double
         get() = (distanceBaseMetres + ajustementDistanceMetres).coerceIn(
@@ -50,4 +67,9 @@ data class EtatDepartBoucle(
 
     val peutAugmenterDistance: Boolean
         get() = distanceCibleMetres < GenerateurWaypoints.DISTANCE_BOUCLE_MAX_METRES - 1.0
+
+    companion object {
+        /** Nombre maximal de points de passage posés sur la carte dans une boucle. */
+        const val MAX_POINTS_PASSAGE = 20
+    }
 }

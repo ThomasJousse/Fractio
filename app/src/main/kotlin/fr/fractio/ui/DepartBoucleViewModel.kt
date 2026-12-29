@@ -8,11 +8,13 @@ import fr.fractio.FractioAppli
 import fr.fractio.core.BoucleFavorite
 import fr.fractio.core.BouclesFavorites
 import fr.fractio.core.CapCardinal
+import fr.fractio.core.FiltreDeplacementGps
 import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
 import fr.fractio.core.miseAPlat
+import fr.fractio.donnees.Depot
 import fr.fractio.gps.CapteurGps
 import fr.fractio.gps.RouteurBoucle
 import kotlinx.coroutines.CancellationException
@@ -27,9 +29,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Pilote l'écran [EcranDepartBoucle] : charge la séance, résout le point de départ
- * (GPS ou Domicile), applique les réglages de boucle (cap, sens, distance ± 500 m),
- * lance le calcul et annule proprement toute requête précédente.
+ * Pilote l'écran [EcranDepartBoucle] : charge la séance et les tracés GPS récents du journal,
+ * résout le point de départ (GPS ou Domicile), applique les réglages de boucle (cap, sens,
+ * distance ± 500 m, points de passage sur la carte), mémorise les tracés déjà proposés dans la
+ * session pour éviter les répétitions et annule proprement toute requête précédente.
  */
 class DepartBoucleViewModel(
     private val appli: FractioAppli,
@@ -37,6 +40,9 @@ class DepartBoucleViewModel(
     permissionInitiale: Boolean = CapteurGps.autorisationAccordee(appli),
     private val debounceAjustementMs: Long = 350L,
     private val lirePositionGps: suspend (Context) -> PointGps? = { CapteurGps.positionActuelle(it) },
+    private val chargerTracesJournal: suspend () -> List<List<PointGps>> = {
+        appli.depot.tracesRecentesJournal(Depot.MAX_TRACES_RECENTES_JOURNAL)
+    },
     private val genererBoucle: suspend (RequeteBoucle) -> ParcoursBoucle = { req ->
         RouteurBoucle.genererBoucle(
             depart = req.depart,
@@ -45,6 +51,8 @@ class DepartBoucleViewModel(
             cleOrs = req.cleOrs,
             capDegres = req.capDegres,
             sensHoraire = req.sensHoraire,
+            pointsPassage = req.pointsPassage,
+            tracesDejaVues = req.tracesDejaVues,
         )
     },
 ) : ViewModel() {
@@ -53,7 +61,7 @@ class DepartBoucleViewModel(
         EtatDepartBoucle(
             permissionGps = permissionInitiale,
             domicile = appli.reglages.domicile.value,
-            sensHoraire = (appli.reglages.indexCapBoucle / 8) % 2 == 0,
+            sensHoraire = (appli.reglages.indexCapBoucle / GenerateurWaypoints.NOMBRE_ORIENTATIONS) % 2 == 0,
         ),
     )
     val etat: StateFlow<EtatDepartBoucle> = _etat.asStateFlow()
@@ -66,6 +74,14 @@ class DepartBoucleViewModel(
     init {
         viewModelScope.launch {
             val seance = appli.depot.seance(seanceId)
+            val tracesJournal = try {
+                chargerTracesJournal().filter { it.size >= 2 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Chargement des tracés récents du journal impossible", e)
+                emptyList()
+            }
             val etapes = seance?.miseAPlat().orEmpty()
             val distance = appli.reglages.profilVitesses.value.distanceEstimeeMetres(etapes)
             _etat.update {
@@ -73,6 +89,7 @@ class DepartBoucleViewModel(
                     seance = seance,
                     chargee = true,
                     distanceBaseMetres = distance,
+                    tracesJournal = tracesJournal,
                 )
             }
             declencherSiPret()
@@ -108,6 +125,7 @@ class DepartBoucleViewModel(
             it.copy(
                 depart = boucle.parcours.depart,
                 utiliseDomicile = false,
+                pointsPassage = emptyList(),
                 parcours = boucle.parcours,
                 boucleFavoriteActiveId = boucle.id,
                 chargement = null,
@@ -177,7 +195,64 @@ class DepartBoucleViewModel(
     /** Inverse le sens de parcours (horaire ↔ antihoraire) et recalcule la boucle. */
     fun inverserSens() {
         sensForce = true
-        _etat.update { it.copy(sensHoraire = !it.sensHoraire) }
+        val points = _etat.value.pointsPassage
+        _etat.update { courant ->
+            courant.copy(
+                sensHoraire = !courant.sensHoraire,
+                pointsPassage = if (courant.pointsPassage.size >= 2) {
+                    courant.pointsPassage.asReversed()
+                } else {
+                    courant.pointsPassage
+                },
+            )
+        }
+        calculerBoucle(nouveauCap = points.size == 1)
+    }
+
+    /** Ajoute un point de passage obligé posé sur la carte (jusqu'à [EtatDepartBoucle.MAX_POINTS_PASSAGE]) et recalcule. */
+    fun ajouterPointPassage(point: PointGps) {
+        if (!FiltreDeplacementGps.estPointValide(point)) return
+        val courant = _etat.value
+        if (!courant.permissionGps && courant.domicile == null && courant.depart == null) return
+        if (courant.limitePointsPassageAtteinte) {
+            _etat.update {
+                it.copy(messageInfo = "Limite de ${EtatDepartBoucle.MAX_POINTS_PASSAGE} points de passage atteinte.")
+            }
+            return
+        }
+        _etat.update {
+            it.copy(
+                pointsPassage = it.pointsPassage + point,
+                boucleFavoriteActiveId = null,
+                erreur = null,
+            )
+        }
+        calculerBoucle(nouveauCap = false)
+    }
+
+    /** Retire le dernier point de passage posé sur la carte et recalcule la boucle. */
+    fun retirerDernierPointPassage() {
+        if (_etat.value.pointsPassage.isEmpty()) return
+        _etat.update {
+            it.copy(
+                pointsPassage = it.pointsPassage.dropLast(1),
+                boucleFavoriteActiveId = null,
+                erreur = null,
+            )
+        }
+        calculerBoucle(nouveauCap = false)
+    }
+
+    /** Efface tous les points de passage posés sur la carte et recalcule une boucle libre. */
+    fun effacerPointsPassage() {
+        if (_etat.value.pointsPassage.isEmpty()) return
+        _etat.update {
+            it.copy(
+                pointsPassage = emptyList(),
+                boucleFavoriteActiveId = null,
+                erreur = null,
+            )
+        }
         calculerBoucle(nouveauCap = false)
     }
 
@@ -202,31 +277,46 @@ class DepartBoucleViewModel(
         jobCalcul = viewModelScope.launch {
             _etat.update { it.copy(erreur = null, boucleFavoriteActiveId = null) }
             val etatDebut = _etat.value
-            if (!etatDebut.permissionGps && etatDebut.domicile == null) {
+            if (!etatDebut.permissionGps && etatDebut.domicile == null && etatDebut.depart == null) {
                 _etat.update { it.copy(chargement = null) }
                 return@launch
             }
             if (delaiMs > 0L) delay(delaiMs)
 
             val origine = _etat.value.depart ?: resoudreOrigine(id) ?: return@launch
-            val capChoisi = _etat.value.capChoisi
-            val indexCap = if (nouveauCap && capChoisi == null) {
+            val courant = _etat.value
+            val pointsPassage = courant.pointsPassage
+            val aPointsPassage = pointsPassage.isNotEmpty()
+            val capChoisi = courant.capChoisi
+            val indexCap = if (nouveauCap && (capChoisi == null || aPointsPassage)) {
                 (appli.reglages.indexCapBoucle + 1).also { appli.reglages.indexCapBoucle = it }
             } else {
                 appli.reglages.indexCapBoucle
             }
-            if (nouveauCap && capChoisi != null) {
-                varianteCap = (varianteCap + 1) % 3
-            } else if (nouveauCap && !sensForce) {
-                _etat.update { it.copy(sensHoraire = (indexCap / 8) % 2 == 0) }
+            if (nouveauCap && capChoisi != null && !aPointsPassage) {
+                varianteCap = (varianteCap + 1) % GenerateurWaypoints.NOMBRE_VARIANTES_CAP
+            } else if (nouveauCap && !sensForce && !aPointsPassage) {
+                _etat.update { it.copy(sensHoraire = (indexCap / GenerateurWaypoints.NOMBRE_ORIENTATIONS) % 2 == 0) }
             }
 
-            val capDegres = capChoisi?.let { GenerateurWaypoints.capPourChoix(it, indexCap, varianteCap) }
-            val sensParam = if (sensForce || capChoisi != null) _etat.value.sensHoraire else null
+            val capDegres = if (aPointsPassage) {
+                null
+            } else {
+                capChoisi?.let { GenerateurWaypoints.capPourChoix(it, indexCap, varianteCap) }
+            }
+            val sensParam = if (!aPointsPassage && (sensForce || capChoisi != null)) _etat.value.sensHoraire else null
             val distanceCible = _etat.value.distanceCibleMetres
+            val tracesDejaVues = _etat.value.tracesDejaVues
 
             _etat.update {
-                it.copy(chargement = "Tracé de ta boucle (~${GeometrieGps.formaterDistance(distanceCible.toInt())})…")
+                val distTexte = GeometrieGps.formaterDistance(distanceCible.toInt())
+                val msg = if (aPointsPassage) {
+                    val nb = pointsPassage.size
+                    "Tracé via $nb ${if (nb == 1) "passage" else "passages"} (~$distTexte)…"
+                } else {
+                    "Tracé de ta boucle (~$distTexte)…"
+                }
+                it.copy(chargement = msg)
             }
             try {
                 val resultat = genererBoucle(
@@ -237,10 +327,17 @@ class DepartBoucleViewModel(
                         cleOrs = appli.reglages.cleOrs,
                         capDegres = capDegres,
                         sensHoraire = sensParam,
+                        pointsPassage = pointsPassage,
+                        tracesDejaVues = tracesDejaVues,
                     ),
                 )
                 if (id == requeteId) {
-                    _etat.update { it.copy(parcours = resultat) }
+                    _etat.update { etatCourant ->
+                        etatCourant.copy(
+                            parcours = resultat,
+                            tracesSession = ajouterTraceSession(etatCourant.tracesSession, resultat.points),
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -258,6 +355,20 @@ class DepartBoucleViewModel(
                     _etat.update { it.copy(chargement = null) }
                 }
             }
+        }
+    }
+
+    private fun ajouterTraceSession(
+        existantes: List<List<PointGps>>,
+        trace: List<PointGps>,
+    ): List<List<PointGps>> {
+        if (trace.size < 2) return existantes
+        if (existantes.lastOrNull() == trace) return existantes
+        val miseAJour = existantes + listOf(trace)
+        return if (miseAJour.size > MAX_TRACES_SESSION) {
+            miseAJour.takeLast(MAX_TRACES_SESSION)
+        } else {
+            miseAJour
         }
     }
 
@@ -296,5 +407,6 @@ class DepartBoucleViewModel(
 
     companion object {
         private const val TAG = "FractioDepartBoucle"
+        private const val MAX_TRACES_SESSION = 12
     }
 }
