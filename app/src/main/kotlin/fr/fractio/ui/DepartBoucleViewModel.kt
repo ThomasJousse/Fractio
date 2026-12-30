@@ -267,10 +267,14 @@ class DepartBoucleViewModel(
         if (abs(cible - actuelle) < 1.0) return
         val nouvelAjustement = (cible - courant.distanceBaseMetres).roundToInt()
         _etat.update { it.copy(ajustementDistanceMetres = nouvelAjustement) }
-        calculerBoucle(nouveauCap = false, delaiMs = debounceAjustementMs)
+        calculerBoucle(nouveauCap = false, delaiMs = debounceAjustementMs, eviterTracesSession = false)
     }
 
-    fun calculerBoucle(nouveauCap: Boolean, delaiMs: Long = 0L) {
+    fun calculerBoucle(
+        nouveauCap: Boolean,
+        delaiMs: Long = 0L,
+        eviterTracesSession: Boolean = true,
+    ) {
         val seance = _etat.value.seance ?: return
         jobCalcul?.cancel()
         val id = ++requeteId
@@ -306,7 +310,7 @@ class DepartBoucleViewModel(
             }
             val sensParam = if (!aPointsPassage && (sensForce || capChoisi != null)) _etat.value.sensHoraire else null
             val distanceCible = _etat.value.distanceCibleMetres
-            val tracesDejaVues = _etat.value.tracesDejaVues
+            val tracesDejaVues = if (eviterTracesSession) _etat.value.tracesDejaVues else _etat.value.tracesJournal
 
             _etat.update {
                 val distTexte = GeometrieGps.formaterDistance(distanceCible.toInt())
@@ -335,7 +339,11 @@ class DepartBoucleViewModel(
                     _etat.update { etatCourant ->
                         etatCourant.copy(
                             parcours = resultat,
-                            tracesSession = ajouterTraceSession(etatCourant.tracesSession, resultat.points),
+                            tracesSession = mettreAJourTracesSession(
+                                existantes = etatCourant.tracesSession,
+                                trace = resultat.points,
+                                remplacerDerniere = !eviterTracesSession,
+                            ),
                         )
                     }
                 }
@@ -358,13 +366,15 @@ class DepartBoucleViewModel(
         }
     }
 
-    private fun ajouterTraceSession(
+    private fun mettreAJourTracesSession(
         existantes: List<List<PointGps>>,
         trace: List<PointGps>,
+        remplacerDerniere: Boolean,
     ): List<List<PointGps>> {
         if (trace.size < 2) return existantes
-        if (existantes.lastOrNull() == trace) return existantes
-        val miseAJour = existantes + listOf(trace)
+        val base = if (remplacerDerniere && existantes.isNotEmpty()) existantes.dropLast(1) else existantes
+        if (base.lastOrNull() == trace) return base
+        val miseAJour = base + listOf(trace)
         return if (miseAJour.size > MAX_TRACES_SESSION) {
             miseAJour.takeLast(MAX_TRACES_SESSION)
         } else {

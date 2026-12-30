@@ -263,4 +263,61 @@ class GenerateurWaypointsTest {
         assertEquals(points.size + 3, grandeRallonge.size)
         assertTrue(abs(GeometrieGps.longueurTraceMetres(grandeRallonge) - 8000.0 / 1.28) < 80.0)
     }
+
+    @Test
+    fun `trajetAvecSurplusVolOiseau et itineraireAvecSurplusDetour restent actifs meme sur un tres long trajet`() {
+        // Trajet de 20 km à vol d'oiseau : un surplus de 350 m (< 2 %) doit bien créer un détour calibré
+        val loin = GeometrieGps.deplacer(paris, 20_000.0, 90.0)
+        val detourLong = GenerateurWaypoints.trajetAvecSurplusVolOiseau(
+            depart = paris,
+            arrivee = loin,
+            surplusVolOiseauMetres = 350.0,
+            variante = 0,
+        )
+        assertTrue(detourLong.size > 2, "Un détour doit être généré même sur 20 km")
+        val longueurLong = GeometrieGps.longueurTraceMetres(detourLong)
+        assertTrue(
+            abs(longueurLong - 20_350.0) < 35.0,
+            "Longueur attendue ~20350 m, obtenue $longueurLong m",
+        )
+
+        // Points confondus : génère une petite boucle calibrée sur le surplus demandé
+        val boucleConfondue = GenerateurWaypoints.trajetAvecSurplusVolOiseau(
+            depart = paris,
+            arrivee = paris,
+            surplusVolOiseauMetres = 400.0,
+            variante = 0,
+        )
+        assertEquals(5, boucleConfondue.size)
+        assertTrue(
+            abs(GeometrieGps.longueurTraceMetres(boucleConfondue) - 400.0) < 30.0,
+            "Boucle confondue mal calibrée : ${GeometrieGps.longueurTraceMetres(boucleConfondue)} m",
+        )
+
+        // Multi-points ouvert et fermé : conserve tous les points et applique exactement le surplus
+        val p1 = GeometrieGps.deplacer(paris, 3_000.0, 0.0)
+        val p2 = GeometrieGps.deplacer(p1, 1_000.0, 90.0)
+        val points = listOf(paris, p1, p2)
+        val baseOuvert = GeometrieGps.longueurTraceMetres(points)
+        val ouvertSurplus = GenerateurWaypoints.itineraireAvecSurplusDetour(
+            points = points,
+            fermerEnBoucle = false,
+            surplusVolOiseauMetres = 380.0,
+            variante = 0,
+        )
+        assertEquals(listOf(paris, p1), ouvertSurplus.take(2))
+        assertEquals(p2, ouvertSurplus.last())
+        assertTrue(abs(GeometrieGps.longueurTraceMetres(ouvertSurplus) - (baseOuvert + 380.0)) < 35.0)
+
+        val baseFerme = GeometrieGps.longueurTraceMetres(points + paris)
+        val fermeSurplus = GenerateurWaypoints.itineraireAvecSurplusDetour(
+            points = points,
+            fermerEnBoucle = true,
+            surplusVolOiseauMetres = 420.0,
+            variante = 0,
+        )
+        assertEquals(points, fermeSurplus.take(3))
+        assertEquals(paris, fermeSurplus.last())
+        assertTrue(abs(GeometrieGps.longueurTraceMetres(fermeSurplus) - (baseFerme + 420.0)) < 35.0)
+    }
 }

@@ -13,7 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 /**
  * Calcule des itinéraires et boucles piétons gratuits sur OpenStreetMap :
@@ -27,9 +26,6 @@ object RouteurBoucle {
     const val MAX_POINTS_ROUTAGE = 25
 
     private const val TAG = "FractioRouteur"
-    private const val FACTEUR_DETOUR_BOUCLE_DEFAUT = 1.32
-    private const val FACTEUR_DETOUR_TRAJET_DEFAUT = 1.28
-    private const val SEUIL_POINTS_CONFONDUS_METRES = 50.0
     private const val MAX_ESSAIS_QUALITE = 3
 
     class Erreur(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -150,7 +146,7 @@ object RouteurBoucle {
      *
      * Les points posés par l'utilisateur utilisent un rayon serré (~25 m) pour suivre fidèlement
      * les rues/chemins cliqués, tandis que les éventuels points de détour automatiques conservent
-     * un rayon large (120 m). Chaîne de repli : ORS → Valhalla → OSRM.
+     * un rayon modéré (45 m). Chaîne de repli : ORS → Valhalla → OSRM.
      */
     suspend fun calculerItinerairePoints(
         points: List<PointGps>,
@@ -430,7 +426,9 @@ object RouteurBoucle {
                     meilleur = candidat
                     evalMeilleur = eval
                 }
-                if (estBoucleSatisfaisante(eval)) return candidat
+                if (estBoucleSatisfaisante(eval, candidat.distanceTotaleMetres.toDouble(), cibleMetres)) {
+                    return candidat
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -458,6 +456,7 @@ object RouteurBoucle {
         var meilleur: ParcoursBoucle? = null
         var evalMeilleur: EvaluationBoucle? = null
         var derniereErreur: Exception? = null
+        val capPilote = capDegres != null
 
         for (essai in 0 until MAX_ESSAIS_QUALITE) {
             currentCoroutineContext().ensureActive()
@@ -476,45 +475,24 @@ object RouteurBoucle {
             val forme = GenerateurWaypoints.formePourIndex(idx)
 
             try {
-                var facteur = FACTEUR_DETOUR_BOUCLE_DEFAUT
-                val wps1 = GenerateurWaypoints.boucle(depart, cibleMetres, cap, facteur, horaire, forme)
-                    .map { WaypointRoutage(it, manuel = false) }
-                var candidat = calculer(wps1)
-                var eval = QualiteParcours.evaluerBoucle(
-                    points = candidat.points,
-                    distanceReelleMetres = candidat.distanceTotaleMetres.toDouble(),
-                    distanceCibleMetres = cibleMetres,
+                val (candidat, eval) = calibrerBoucleUnique(
+                    depart = depart,
+                    cibleMetres = cibleMetres,
+                    cap = cap,
+                    horaire = horaire,
+                    forme = forme,
                     tracesDejaVues = tracesDejaVues,
+                    calibrerMemeSiRecouvrement = capPilote || essai == MAX_ESSAIS_QUALITE - 1,
+                    calculer = calculer,
                 )
-
-                // Si la géométrie est propre et nouvelle mais la distance dérive de > 12 %, on calibre le facteur.
-                if (eval.ecartRelatifDistance > SEUIL_ECART_DISTANCE_ACCEPTABLE &&
-                    eval.tauxAutoChevauchement <= SEUIL_AUTO_CHEVAUCHEMENT_ACCEPTABLE &&
-                    eval.tauxRecouvrement <= SEUIL_RECOUVREMENT_ACCEPTABLE
-                ) {
-                    currentCoroutineContext().ensureActive()
-                    val ratio = candidat.distanceTotaleMetres / cibleMetres
-                    facteur = (facteur * ratio).coerceIn(1.05, 2.2)
-                    val wps2 = GenerateurWaypoints.boucle(depart, cibleMetres, cap, facteur, horaire, forme)
-                        .map { WaypointRoutage(it, manuel = false) }
-                    val ajuste = calculer(wps2)
-                    val evalAjuste = QualiteParcours.evaluerBoucle(
-                        points = ajuste.points,
-                        distanceReelleMetres = ajuste.distanceTotaleMetres.toDouble(),
-                        distanceCibleMetres = cibleMetres,
-                        tracesDejaVues = tracesDejaVues,
-                    )
-                    if (evalAjuste.score > eval.score) {
-                        candidat = ajuste
-                        eval = evalAjuste
-                    }
-                }
 
                 if (evalMeilleur == null || eval.score > evalMeilleur.score) {
                     meilleur = candidat
                     evalMeilleur = eval
                 }
-                if (estBoucleSatisfaisante(eval)) return candidat
+                if (estBoucleSatisfaisante(eval, candidat.distanceTotaleMetres.toDouble(), cibleMetres)) {
+                    return candidat
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -533,48 +511,67 @@ object RouteurBoucle {
         tracesDejaVues: List<List<PointGps>>,
         calculer: suspend (List<WaypointRoutage>) -> ParcoursBoucle,
     ): ParcoursBoucle {
-        var facteur = FACTEUR_DETOUR_BOUCLE_DEFAUT
-        val wps1 = construireWaypointsBoucleAvecPoints(depart, pointsPassage, cibleMetres, varianteInitiale, facteur)
-        var meilleur = calculer(wps1)
-        var evalMeilleur = QualiteParcours.evaluerBoucle(
+        val points = listOf(depart) + pointsPassage
+        val directeVolOiseau = GeometrieGps.longueurTraceMetres(points + depart)
+        val tolerance = toleranceDistanceBoucleMetres(cibleMetres)
+        val surplusInitial = (cibleMetres / FACTEUR_DETOUR_BOUCLE_DEFAUT) - directeVolOiseau
+
+        if (surplusInitial <= SURPLUS_DETOUR_MIN_METRES) {
+            val wpsDirect = construireWaypointsItineraireSurplus(points, fermerEnBoucle = true, surplusVolOiseauMetres = null, variante = varianteInitiale)
+            val direct = calculer(wpsDirect)
+            if (direct.distanceTotaleMetres.toDouble() >= cibleMetres - tolerance) {
+                return direct
+            }
+            val rallongeManquante = (cibleMetres - direct.distanceTotaleMetres).coerceAtLeast(SURPLUS_DETOUR_INIT_MIN_METRES)
+            return calibrerItineraireSurplus(
+                points = points,
+                fermerEnBoucle = true,
+                cibleMetres = cibleMetres,
+                distanceBaseMetres = direct.distanceTotaleMetres.toDouble(),
+                directeVolOiseau = directeVolOiseau,
+                surplusInitialMetres = (rallongeManquante / FACTEUR_DETOUR_BOUCLE_DEFAUT).coerceAtLeast(SURPLUS_DETOUR_INIT_MIN_METRES),
+                variante = varianteInitiale,
+                toleranceMetres = tolerance,
+                maxEssais = MAX_ESSAIS_CALIBRATION_BOUCLE,
+                calculer = calculer,
+            )
+        }
+
+        val distanceBaseEstimee = directeVolOiseau * FACTEUR_DETOUR_BOUCLE_DEFAUT
+        var meilleur = calibrerItineraireSurplus(
+            points = points,
+            fermerEnBoucle = true,
+            cibleMetres = cibleMetres,
+            distanceBaseMetres = distanceBaseEstimee,
+            directeVolOiseau = directeVolOiseau,
+            surplusInitialMetres = surplusInitial.coerceAtLeast(SURPLUS_DETOUR_INIT_MIN_METRES),
+            variante = varianteInitiale,
+            toleranceMetres = tolerance,
+            maxEssais = MAX_ESSAIS_CALIBRATION_BOUCLE,
+            calculer = calculer,
+        )
+        val evalMeilleur = QualiteParcours.evaluerBoucle(
             points = meilleur.points,
             distanceReelleMetres = meilleur.distanceTotaleMetres.toDouble(),
             distanceCibleMetres = cibleMetres,
             tracesDejaVues = tracesDejaVues,
         )
 
-        val aDetour = wps1.size > pointsPassage.size + 2
-        if (!aDetour) return meilleur
-
-        if (evalMeilleur.ecartRelatifDistance > SEUIL_ECART_DISTANCE_ACCEPTABLE) {
+        if (!estBoucleSatisfaisante(evalMeilleur, meilleur.distanceTotaleMetres.toDouble(), cibleMetres)) {
             currentCoroutineContext().ensureActive()
-            val ratio = meilleur.distanceTotaleMetres / cibleMetres
-            facteur = (facteur * ratio).coerceIn(1.05, 2.2)
             try {
-                val wps2 = construireWaypointsBoucleAvecPoints(depart, pointsPassage, cibleMetres, varianteInitiale, facteur)
-                val essai2 = calculer(wps2)
-                val eval2 = QualiteParcours.evaluerBoucle(
-                    points = essai2.points,
-                    distanceReelleMetres = essai2.distanceTotaleMetres.toDouble(),
-                    distanceCibleMetres = cibleMetres,
-                    tracesDejaVues = tracesDejaVues,
+                val essaiAlt = calibrerItineraireSurplus(
+                    points = points,
+                    fermerEnBoucle = true,
+                    cibleMetres = cibleMetres,
+                    distanceBaseMetres = distanceBaseEstimee,
+                    directeVolOiseau = directeVolOiseau,
+                    surplusInitialMetres = surplusInitial.coerceAtLeast(SURPLUS_DETOUR_INIT_MIN_METRES),
+                    variante = varianteInitiale + 1,
+                    toleranceMetres = tolerance,
+                    maxEssais = 2,
+                    calculer = calculer,
                 )
-                if (eval2.score > evalMeilleur.score) {
-                    meilleur = essai2
-                    evalMeilleur = eval2
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Calibration de boucle avec points ignorée (${e::class.simpleName})")
-            }
-        }
-
-        if (!estBoucleSatisfaisante(evalMeilleur)) {
-            currentCoroutineContext().ensureActive()
-            try {
-                val wpsAlt = construireWaypointsBoucleAvecPoints(depart, pointsPassage, cibleMetres, varianteInitiale + 1, facteur)
-                val essaiAlt = calculer(wpsAlt)
                 val evalAlt = QualiteParcours.evaluerBoucle(
                     points = essaiAlt.points,
                     distanceReelleMetres = essaiAlt.distanceTotaleMetres.toDouble(),
@@ -603,12 +600,11 @@ object RouteurBoucle {
     ): ParcoursBoucle {
         if (rallongeMetres <= 0) {
             return calculer(
-                construireWaypointsItineraire(
+                construireWaypointsItineraireSurplus(
                     points = points,
                     fermerEnBoucle = fermerEnBoucle,
-                    distanceCibleMetres = null,
+                    surplusVolOiseauMetres = null,
                     variante = variante,
-                    facteurDetour = FACTEUR_DETOUR_TRAJET_DEFAUT,
                 ),
             )
         }
@@ -624,24 +620,24 @@ object RouteurBoucle {
             GenerateurWaypoints.DISTANCE_BOUCLE_MIN_METRES,
             GenerateurWaypoints.DISTANCE_BOUCLE_MAX_METRES,
         )
-        var facteur = if (distanceDirecteMetres != null && distanceDirecteMetres > 0 && directeVolOiseau >= SEUIL_POINTS_CONFONDUS_METRES) {
-            (distanceDirecteMetres / directeVolOiseau).coerceIn(1.05, 2.2)
+        val facteurInitial = if (distanceDirecteMetres != null && distanceDirecteMetres > 0 && directeVolOiseau >= SEUIL_POINTS_CONFONDUS_METRES) {
+            (distanceDirecteMetres / directeVolOiseau).coerceIn(FACTEUR_DETOUR_INIT_MIN, FACTEUR_DETOUR_INIT_MAX)
         } else {
             FACTEUR_DETOUR_TRAJET_DEFAUT
         }
+        val surplusInitial = (rallongeMetres / facteurInitial).coerceAtLeast(SURPLUS_DETOUR_INIT_MIN_METRES)
 
-        val waypoints1 = construireWaypointsItineraire(points, fermerEnBoucle, cibleMetres, variante, facteur)
-        var meilleur = calculer(waypoints1)
-        val ratio = meilleur.distanceTotaleMetres / cibleMetres
-        if (ratio !in 0.88..1.12) {
-            currentCoroutineContext().ensureActive()
-            facteur = (facteur * ratio).coerceIn(1.05, 2.2)
-            val waypoints2 = construireWaypointsItineraire(points, fermerEnBoucle, cibleMetres, variante, facteur)
-            val essai2 = calculer(waypoints2)
-            if (abs(essai2.distanceTotaleMetres - cibleMetres) < abs(meilleur.distanceTotaleMetres - cibleMetres)) {
-                meilleur = essai2
-            }
-        }
-        return meilleur
+        return calibrerItineraireSurplus(
+            points = points,
+            fermerEnBoucle = fermerEnBoucle,
+            cibleMetres = cibleMetres,
+            distanceBaseMetres = distanceBase,
+            directeVolOiseau = directeVolOiseau,
+            surplusInitialMetres = surplusInitial,
+            variante = variante,
+            toleranceMetres = toleranceDistanceDetourMetres(cibleMetres),
+            maxEssais = MAX_ESSAIS_CALIBRATION_DETOUR,
+            calculer = calculer,
+        )
     }
 }

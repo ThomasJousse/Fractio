@@ -5,6 +5,7 @@ import fr.fractio.core.GenerateurWaypoints
 import fr.fractio.core.GeometrieGps
 import fr.fractio.core.ParcoursBoucle
 import fr.fractio.core.PointGps
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.max
@@ -17,77 +18,65 @@ private const val PAS_SUITE_METRES = 300.0
 private const val DISTANCE_MIN_ENTRE_POINTS_SUITE_METRES = 40.0
 private const val MAX_POINTS_SUITE_RECALCUL = 10
 
-internal const val SEUIL_ECART_DISTANCE_ACCEPTABLE = 0.12
 internal const val SEUIL_AUTO_CHEVAUCHEMENT_ACCEPTABLE = 0.18
 internal const val SEUIL_RECOUVREMENT_ACCEPTABLE = 0.35
 
+private const val TOLERANCE_DETOUR_RATIO = 0.015
+private const val TOLERANCE_DETOUR_MIN_METRES = 50.0
+private const val TOLERANCE_DETOUR_MAX_METRES = 80.0
+private const val TOLERANCE_BOUCLE_RATIO = 0.02
+private const val TOLERANCE_BOUCLE_MIN_METRES = 60.0
+private const val TOLERANCE_BOUCLE_MAX_METRES = 100.0
+
+/** Tolérance de distance serrée (±50 à ±80 m) pour le calibrage précis d'un détour ±500 m. */
+internal fun toleranceDistanceDetourMetres(cibleMetres: Double): Double =
+    (cibleMetres * TOLERANCE_DETOUR_RATIO).coerceIn(TOLERANCE_DETOUR_MIN_METRES, TOLERANCE_DETOUR_MAX_METRES)
+
+/** Tolérance de distance serrée (±60 à ±100 m) pour le calibrage précis d'une boucle. */
+internal fun toleranceDistanceBoucleMetres(cibleMetres: Double): Double =
+    (cibleMetres * TOLERANCE_BOUCLE_RATIO).coerceIn(TOLERANCE_BOUCLE_MIN_METRES, TOLERANCE_BOUCLE_MAX_METRES)
+
 /** Indique si une boucle candidate respecte simultanément précision de distance, propreté et nouveauté. */
-internal fun estBoucleSatisfaisante(eval: EvaluationBoucle): Boolean =
-    eval.ecartRelatifDistance <= SEUIL_ECART_DISTANCE_ACCEPTABLE &&
+internal fun estBoucleSatisfaisante(
+    eval: EvaluationBoucle,
+    distanceReelleMetres: Double,
+    distanceCibleMetres: Double,
+): Boolean =
+    abs(distanceReelleMetres - distanceCibleMetres) <= toleranceDistanceBoucleMetres(distanceCibleMetres) &&
         eval.tauxAutoChevauchement <= SEUIL_AUTO_CHEVAUCHEMENT_ACCEPTABLE &&
         eval.tauxRecouvrement <= SEUIL_RECOUVREMENT_ACCEPTABLE
 
 /**
  * Construit les waypoints typés (manuel vs automatique) pour un itinéraire multi-points ouvert ou
- * fermé en boucle, direct ou rallongé vers [distanceCibleMetres].
+ * fermé en boucle, en appliquant directement un surplus géométrique [surplusVolOiseauMetres] sur
+ * le tronçon de détour (ou le tracé direct si [surplusVolOiseauMetres] est nul ou <= 0).
  */
-internal fun construireWaypointsItineraire(
+internal fun construireWaypointsItineraireSurplus(
     points: List<PointGps>,
     fermerEnBoucle: Boolean,
-    distanceCibleMetres: Double?,
+    surplusVolOiseauMetres: Double?,
     variante: Int,
-    facteurDetour: Double,
 ): List<WaypointRoutage> {
-    if (fermerEnBoucle) {
-        if (distanceCibleMetres == null) {
+    if (surplusVolOiseauMetres == null || surplusVolOiseauMetres <= 0.0) {
+        if (fermerEnBoucle) {
             val manuels = points.map { WaypointRoutage(it, manuel = true) }
             val dejaFerme = GeometrieGps.distanceMetres(points.first(), points.last()) <= SEUIL_FERMETURE_DEJA_PROCHE_METRES
             return if (dejaFerme) manuels else manuels + WaypointRoutage(points.first(), manuel = false)
         }
-        val pts = GenerateurWaypoints.boucleAvecPoints(
-            depart = points.first(),
-            pointsPassage = points.drop(1),
-            distanceCibleMetres = distanceCibleMetres,
-            variante = variante,
-            facteurDetour = facteurDetour,
-        )
-        return pts.mapIndexed { idx, pt -> WaypointRoutage(pt, manuel = idx < points.size) }
-    }
-
-    if (distanceCibleMetres == null) {
         return points.map { WaypointRoutage(it, manuel = true) }
     }
-    val pts = GenerateurWaypoints.trajetMultiPoints(
-        points = points,
-        distanceCibleMetres = distanceCibleMetres,
-        variante = variante,
-        facteurDetour = facteurDetour,
-    )
-    return pts.mapIndexed { idx, pt ->
-        WaypointRoutage(pt, manuel = idx < points.lastIndex || idx == pts.lastIndex)
-    }
-}
 
-/**
- * Construit les waypoints typés pour une boucle partant de [depart] et passant obligatoirement par
- * tous les [pointsPassage] manuels avant de revenir au départ (avec détour automatique éventuel).
- */
-internal fun construireWaypointsBoucleAvecPoints(
-    depart: PointGps,
-    pointsPassage: List<PointGps>,
-    distanceCibleMetres: Double,
-    variante: Int,
-    facteurDetour: Double,
-): List<WaypointRoutage> {
-    val pts = GenerateurWaypoints.boucleAvecPoints(
-        depart = depart,
-        pointsPassage = pointsPassage,
-        distanceCibleMetres = distanceCibleMetres,
+    val pts = GenerateurWaypoints.itineraireAvecSurplusDetour(
+        points = points,
+        fermerEnBoucle = fermerEnBoucle,
+        surplusVolOiseauMetres = surplusVolOiseauMetres,
         variante = variante,
-        facteurDetour = facteurDetour,
     )
-    val nbManuels = 1 + pointsPassage.size
-    return pts.mapIndexed { idx, pt -> WaypointRoutage(pt, manuel = idx < nbManuels) }
+    return if (fermerEnBoucle) {
+        pts.mapIndexed { idx, pt -> WaypointRoutage(pt, manuel = idx < points.size) }
+    } else {
+        pts.mapIndexed { idx, pt -> WaypointRoutage(pt, manuel = idx < points.lastIndex || idx == pts.lastIndex) }
+    }
 }
 
 /**

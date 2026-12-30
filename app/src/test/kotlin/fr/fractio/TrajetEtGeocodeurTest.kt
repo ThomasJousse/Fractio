@@ -305,6 +305,98 @@ class TrajetEtGeocodeurTest {
     }
 
     @Test
+    fun `calculerTrajet converge pres des pas de 500 m meme sur un long trajet rogne par le reseau`() = runBlocking {
+        // Trajet long de 6,4 km vol d'oiseau -> 8 000 m direct.
+        // Le réseau simulé rogne 320 m sur tout détour (ex. rues droites / coupes de virages),
+        // ce qui avant faisait accepter +80 m au lieu de +500 m à cause de la tolérance de ±12 % (±960 m).
+        val arriveeLoin = GeometrieGps.deplacer(paris, 6_400.0, 45.0)
+        val directeBase = 8_000
+
+        suspend fun simulerRallonge(rallonge: Int): ParcoursBoucle =
+            RouteurBoucle.calculerTrajetAvecFournisseurs(
+                depart = paris,
+                arrivee = arriveeLoin,
+                rallongeMetres = rallonge,
+                variante = 0,
+                distanceDirecteMetres = directeBase,
+                calculerOrs = { _, _ -> error("ORS non attendu") },
+                calculerValhalla = { wps ->
+                    val surplusGeom = (GeometrieGps.longueurTraceMetres(wps) - 6_400.0).coerceAtLeast(0.0)
+                    val gainReel = (surplusGeom * 1.18 - 320.0).coerceAtLeast(0.0)
+                    val dist = directeBase + gainReel.toInt()
+                    ParcoursBoucle(wps.first(), wps, emptyList(), dist, "OpenStreetMap (Valhalla)")
+                },
+                calculerOsrm = { error("OSRM non attendu") },
+            )
+
+        val plus500 = simulerRallonge(500)
+        val plus1000 = simulerRallonge(1_000)
+        val retour500 = simulerRallonge(500)
+
+        assertTrue(
+            "Attendu ~8500 m (±80 m), obtenu ${plus500.distanceTotaleMetres} m",
+            kotlin.math.abs(plus500.distanceTotaleMetres - 8_500) <= 80,
+        )
+        assertTrue(
+            "Attendu ~9000 m (±80 m), obtenu ${plus1000.distanceTotaleMetres} m",
+            kotlin.math.abs(plus1000.distanceTotaleMetres - 9_000) <= 80,
+        )
+        assertEquals(plus500.distanceTotaleMetres, retour500.distanceTotaleMetres)
+        // L'écart réel entre +500 m et +1000 m est bien proche de 500 m
+        assertTrue(
+            "Pas réel entre +500 m et +1000 m trop éloigné de 500 m : ${plus1000.distanceTotaleMetres - plus500.distanceTotaleMetres} m",
+            kotlin.math.abs((plus1000.distanceTotaleMetres - plus500.distanceTotaleMetres) - 500) <= 120,
+        )
+    }
+
+    @Test
+    fun `calculerItinerairePoints calibre precisement 500 m en multi-points et en boucle fermee`() = runBlocking {
+        val p1 = GeometrieGps.deplacer(paris, 2_500.0, 0.0)
+        val p2 = GeometrieGps.deplacer(p1, 2_000.0, 90.0)
+        val p3 = GeometrieGps.deplacer(p2, 800.0, 180.0)
+        val points = listOf(paris, p1, p2, p3)
+        val longueurDirecteOuvert = GeometrieGps.longueurTraceMetres(points)
+        val distanceDirecteOuvert = 6_800
+
+        // Multi-points ouvert : le préfixe fixe ne change pas, seul le dernier tronçon s'allonge
+        val ouvertPlus500 = RouteurBoucle.calculerItinerairePointsAvecFournisseurs(
+            points = points,
+            fermerEnBoucle = false,
+            rallongeMetres = 500,
+            distanceDirecteMetres = distanceDirecteOuvert,
+            calculerValhalla = { wps ->
+                val surplus = (GeometrieGps.longueurTraceMetres(wps.map { it.point }) - longueurDirecteOuvert).coerceAtLeast(0.0)
+                // Simule un réseau où un petit détour est d'abord absorbé puis s'allonge à 1,45x
+                val gain = (surplus * 1.45 - 260.0).coerceAtLeast(0.0)
+                ParcoursBoucle(wps.first().point, wps.map { it.point }, emptyList(), distanceDirecteOuvert + gain.toInt(), "Valhalla")
+            },
+        )
+        assertTrue(
+            "Attendu ~7300 m (±80 m), obtenu ${ouvertPlus500.distanceTotaleMetres} m",
+            kotlin.math.abs(ouvertPlus500.distanceTotaleMetres - 7_300) <= 80,
+        )
+
+        // Boucle fermée : le calibrage converge aussi à ±80 m sur le tronçon de retour
+        val longueurDirecteFerme = GeometrieGps.longueurTraceMetres(points + paris)
+        val distanceDirecteFerme = 9_400
+        val fermePlus500 = RouteurBoucle.calculerItinerairePointsAvecFournisseurs(
+            points = points,
+            fermerEnBoucle = true,
+            rallongeMetres = 500,
+            distanceDirecteMetres = distanceDirecteFerme,
+            calculerValhalla = { wps ->
+                val surplus = (GeometrieGps.longueurTraceMetres(wps.map { it.point }) - longueurDirecteFerme).coerceAtLeast(0.0)
+                val gain = (surplus * 1.60 + 180.0).coerceAtLeast(0.0)
+                ParcoursBoucle(wps.first().point, wps.map { it.point }, emptyList(), distanceDirecteFerme + gain.toInt(), "Valhalla")
+            },
+        )
+        assertTrue(
+            "Attendu ~9900 m (±80 m), obtenu ${fermePlus500.distanceTotaleMetres} m",
+            kotlin.math.abs(fermePlus500.distanceTotaleMetres - 9_900) <= 80,
+        )
+    }
+
+    @Test
     fun `calculerTrajet enchaine ORS vers Valhalla vers OSRM et rejette les points invalides`() = runBlocking {
         val ordre = mutableListOf<String>()
         val resultat = RouteurBoucle.calculerTrajetAvecFournisseurs(

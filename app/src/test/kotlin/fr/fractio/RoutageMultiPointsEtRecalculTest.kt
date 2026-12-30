@@ -86,10 +86,10 @@ class RoutageMultiPointsEtRecalculTest {
         return aller + aller.dropLast(1).asReversed()
     }
 
-    // ─── RouteurRequetes : rayons manuel (25 m) vs auto (120 m) et plafond 25 points ────────────
+    // ─── RouteurRequetes : rayons manuel (25 m) vs auto (45 m) et plafond 25 points ─────────────
 
     @Test
-    fun `requete valhalla applique rayon 25 m aux points manuels et 120 m aux waypoints automatiques`() {
+    fun `requete valhalla applique rayon 25 m aux points manuels et 45 m aux waypoints automatiques`() {
         val p1 = GeometrieGps.deplacer(paris, 400.0, 0.0)
         val p2 = GeometrieGps.deplacer(p1, 400.0, 90.0)
         val p3 = GeometrieGps.deplacer(p2, 400.0, 180.0)
@@ -115,9 +115,10 @@ class RoutageMultiPointsEtRecalculTest {
         assertEquals("through", locations[1].jsonObject["type"]!!.jsonPrimitive.content)
         assertEquals(RAYON_WAYPOINT_MANUEL_METRES, locations[1].jsonObject["radius"]!!.jsonPrimitive.int)
 
-        // Waypoint intermédiaire automatique : type "through", radius = 120 m
+        // Waypoint intermédiaire automatique : type "through", radius = 45 m
         assertEquals("through", locations[2].jsonObject["type"]!!.jsonPrimitive.content)
         assertEquals(RAYON_WAYPOINT_AUTO_METRES, locations[2].jsonObject["radius"]!!.jsonPrimitive.int)
+        assertTrue(RAYON_WAYPOINT_AUTO_METRES in 30..60)
 
         // OSRM et ORS acceptent la même liste et préservent l'ordre
         val urlOsrm = construireUrlOsrm(listOf(WaypointRoutage(paris, true), WaypointRoutage(p1, true)))
@@ -361,6 +362,27 @@ class RoutageMultiPointsEtRecalculTest {
         assertEquals(paris, premier.last().point)
         assertTrue(premier.size > 4)
         assertTrue(premier.drop(3).all { !it.manuel })
+    }
+
+    @Test
+    fun `genererBoucle calibre finement la distance a 100 m pres sur une grande boucle`() = runBlocking {
+        // Simule un réseau piéton plus direct (facteur 1,05 au lieu de 1,32) sur une cible de 8 000 m :
+        // sans calibrage fin, l'écart serait > 1 500 m ; le calibrage multi-passes doit converger <= 100 m.
+        val boucle = RouteurBoucle.genererBoucleAvecFournisseurs(
+            depart = paris,
+            distanceCibleMetres = 8_000.0,
+            capDegres = 0.0,
+            sensHoraire = true,
+            calculerValhalla = { wps ->
+                val pts = wps.map { it.point }
+                val dist = (GeometrieGps.longueurTraceMetres(pts) * 1.05).toInt()
+                ParcoursBoucle(paris, pts, emptyList(), dist, "Valhalla-calibre")
+            },
+        )
+        assertTrue(
+            "Boucle attendue ~8000 m (±100 m), obtenue ${boucle.distanceTotaleMetres} m",
+            kotlin.math.abs(boucle.distanceTotaleMetres - 8_000) <= 100,
+        )
     }
 
     // ─── Carte : pastilles numérotées 1, 2, 3… par-dessus le tracé ─────────────────────────────

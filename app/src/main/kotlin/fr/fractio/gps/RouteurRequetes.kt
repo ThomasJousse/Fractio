@@ -14,7 +14,7 @@ import java.net.URL
 import java.util.Locale
 
 internal const val TAILLE_MAX_REPONSE_ROUTAGE_OCTETS = 4 * 1024 * 1024
-internal const val RAYON_WAYPOINT_AUTO_METRES = 120
+internal const val RAYON_WAYPOINT_AUTO_METRES = 45
 internal const val RAYON_WAYPOINT_MANUEL_METRES = 25
 internal const val MAX_WAYPOINTS_REQUETE = RouteurBoucle.MAX_POINTS_ROUTAGE + 5
 
@@ -50,7 +50,7 @@ internal fun construireCorpsValhalla(waypoints: List<WaypointRoutage>): String {
                             put("lat", wp.point.lat)
                             put("lon", wp.point.lon)
                             // « through » évite les demi-tours en antenne ; rayon serré (25 m) sur les points manuels,
-                            // rayon large (120 m) sur les waypoints automatiques.
+                            // rayon modéré (45 m) sur les waypoints automatiques pour éviter que le moteur ne coupe le détour.
                             put("type", if (intermediaire) "through" else "break")
                             if (intermediaire) {
                                 put("radius", if (wp.manuel) RAYON_WAYPOINT_MANUEL_METRES else RAYON_WAYPOINT_AUTO_METRES)

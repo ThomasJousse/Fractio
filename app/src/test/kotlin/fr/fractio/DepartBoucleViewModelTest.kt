@@ -202,6 +202,16 @@ class DepartBoucleViewModelTest {
         assertEquals(7, requetes[2].tracesDejaVues.size)
         assertTrue(trace1 in requetes[2].tracesDejaVues)
         assertTrue(trace2 in requetes[2].tracesDejaVues)
+
+        // Ajustement +500 m : conserve les traces du journal mais n'oppose pas la boucle courante contre elle-même
+        vm.ajusterDistance(+GenerateurWaypoints.PAS_DISTANCE_BOUCLE_METRES)
+        attendreCondition { requetes.size == 4 }
+        assertEquals(5, requetes[3].tracesDejaVues.size)
+        // Et un clic « Autre » juste après inclut bien la boucle redimensionnée dans tracesDejaVues
+        val traceRedimensionnee = vm.etat.value.parcours!!.points
+        vm.calculerBoucle(nouveauCap = true)
+        attendreCondition { requetes.size == 5 }
+        assertTrue(traceRedimensionnee in requetes[4].tracesDejaVues)
     }
 
     @Test

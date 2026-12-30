@@ -50,9 +50,13 @@ object GenerateurWaypoints {
     const val PAS_RALLONGE_TRAJET_METRES = 500
 
     private const val SEUIL_POINTS_CONFONDUS_METRES = 50.0
-    private const val RATIO_DETOUR_MIN = 1.02
+    private const val SURPLUS_DETOUR_MIN_METRES = 15.0
     private const val RATIO_GRANDE_ARCHE = 1.75
     private const val RATIO_PERIMETRE_BOUCLE = 0.90
+    private const val FACTEUR_DETOUR_MIN = 0.75
+    private const val FACTEUR_DETOUR_MAX = 3.0
+    private const val RAYON_BOUCLE_CONFONDU_MIN_METRES = 45.0
+    private const val PERIMETRE_CARRE_PAR_RAYON = 5.656854249492381 // 4 * sqrt(2)
     private const val ITERATIONS_CALIBRATION_DETOUR = 28
     private const val NOMBRE_VARIANTES_TRAJET = 6
 
@@ -105,7 +109,7 @@ object GenerateurWaypoints {
         forme: FormeBoucle = FormeBoucle.CERCLE,
     ): List<PointGps> {
         val cible = distanceCibleMetres.coerceIn(DISTANCE_BOUCLE_MIN_METRES, DISTANCE_BOUCLE_MAX_METRES)
-        val facteur = facteurDetour.coerceIn(1.0, 3.0)
+        val facteur = facteurDetour.coerceIn(FACTEUR_DETOUR_MIN, FACTEUR_DETOUR_MAX)
         if (forme == FormeBoucle.CERCLE) {
             return boucleCercle(depart, cible, capDegres, facteur, sensHoraire)
         }
@@ -160,26 +164,23 @@ object GenerateurWaypoints {
         }
 
         val cible = distanceCibleMetres.coerceAtMost(DISTANCE_BOUCLE_MAX_METRES)
-        val facteur = facteurDetour.coerceIn(1.0, 3.0)
+        val facteur = facteurDetour.coerceIn(FACTEUR_DETOUR_MIN, FACTEUR_DETOUR_MAX)
         val cibleVolOiseau = cible / facteur
         val longueurFixe = GeometrieGps.longueurTraceMetres(prefixe)
         val dernierPassage = pointsPassage.last()
         val retourDirect = GeometrieGps.distanceMetres(dernierPassage, depart)
-        val cibleRetourVolOiseau = cibleVolOiseau - longueurFixe
+        val surplusRetourVolOiseau = cibleVolOiseau - longueurFixe - retourDirect
 
-        if (cibleRetourVolOiseau <= retourDirect * RATIO_DETOUR_MIN) {
+        if (surplusRetourVolOiseau <= SURPLUS_DETOUR_MIN_METRES) {
             return prefixe + depart
         }
 
-        val decalageCote = decalageVarianteExterieur(prefixe, dernierPassage, depart)
-        val retour = trajet(
-            depart = dernierPassage,
-            arrivee = depart,
-            distanceCibleMetres = cibleRetourVolOiseau * facteur,
-            variante = variante + decalageCote,
-            facteurDetour = facteur,
+        return itineraireAvecSurplusDetour(
+            points = prefixe,
+            fermerEnBoucle = true,
+            surplusVolOiseauMetres = surplusRetourVolOiseau,
+            variante = variante,
         )
-        return prefixe + retour.drop(1)
     }
 
     /**
@@ -227,7 +228,7 @@ object GenerateurWaypoints {
         if (distanceCibleMetres == null) return listOf(depart, arrivee)
 
         val cible = distanceCibleMetres.coerceAtMost(DISTANCE_BOUCLE_MAX_METRES)
-        val facteur = facteurDetour.coerceIn(1.0, 3.0)
+        val facteur = facteurDetour.coerceIn(FACTEUR_DETOUR_MIN, FACTEUR_DETOUR_MAX)
         val directe = GeometrieGps.distanceMetres(depart, arrivee)
 
         if (directe < SEUIL_POINTS_CONFONDUS_METRES) {
@@ -243,11 +244,35 @@ object GenerateurWaypoints {
             return bouclePts.dropLast(1) + arrivee
         }
 
-        val cibleVolOiseau = cible / facteur
-        if (cibleVolOiseau <= directe * RATIO_DETOUR_MIN) {
-            return listOf(depart, arrivee)
+        val surplusVolOiseau = (cible / facteur) - directe
+        return trajetAvecSurplusVolOiseau(depart, arrivee, surplusVolOiseau, variante)
+    }
+
+    /**
+     * Génère les points de passage pour un trajet [depart] → [arrivee] dont le tracé à vol d'oiseau
+     * dépasse la ligne directe d'exactement [surplusVolOiseauMetres] mètres.
+     *
+     * Piloter directement ce surplus géométrique permet au routeur de calibrer précisément la
+     * distance routière réelle par dichotomie/sécante, indépendamment de la longueur du reste du trajet.
+     */
+    fun trajetAvecSurplusVolOiseau(
+        depart: PointGps,
+        arrivee: PointGps,
+        surplusVolOiseauMetres: Double,
+        variante: Int = 0,
+    ): List<PointGps> {
+        if (surplusVolOiseauMetres <= SURPLUS_DETOUR_MIN_METRES) return listOf(depart, arrivee)
+
+        val directe = GeometrieGps.distanceMetres(depart, arrivee)
+        if (directe < SEUIL_POINTS_CONFONDUS_METRES) {
+            val sensHoraire = indiceNormalise(variante, 2) == 0
+            val rayon = (surplusVolOiseauMetres / PERIMETRE_CARRE_PAR_RAYON)
+                .coerceIn(RAYON_BOUCLE_CONFONDU_MIN_METRES, DISTANCE_BOUCLE_MAX_METRES / PERIMETRE_CARRE_PAR_RAYON)
+            val bouclePts = boucleCercleParRayon(depart, rayon, capPourIndex(variante), sensHoraire)
+            return bouclePts.dropLast(1) + arrivee
         }
 
+        val cibleVolOiseau = (directe + surplusVolOiseauMetres).coerceAtMost(DISTANCE_BOUCLE_MAX_METRES)
         val cap = GeometrieGps.capDegres(depart, arrivee)
         val idxVariante = indiceNormalise(variante, NOMBRE_VARIANTES_TRAJET)
         val coteDroit = idxVariante % 2 == 0
@@ -263,6 +288,56 @@ object GenerateurWaypoints {
             addAll(intermediaires)
             add(arrivee)
         }
+    }
+
+    /**
+     * Génère les waypoints d'un itinéraire passant obligatoirement par tous les [points] (ouvert ou
+     * fermé en boucle), en appliquant un détour de surplus géométrique [surplusVolOiseauMetres]
+     * uniquement sur le dernier tronçon (ou sur le tronçon de retour si [fermerEnBoucle]).
+     */
+    fun itineraireAvecSurplusDetour(
+        points: List<PointGps>,
+        fermerEnBoucle: Boolean,
+        surplusVolOiseauMetres: Double,
+        variante: Int = 0,
+    ): List<PointGps> {
+        if (points.isEmpty()) return emptyList()
+        if (points.size == 1) {
+            return if (fermerEnBoucle) {
+                trajetAvecSurplusVolOiseau(points.first(), points.first(), surplusVolOiseauMetres, variante)
+            } else {
+                points.toList()
+            }
+        }
+        if (fermerEnBoucle) {
+            val depart = points.first()
+            val dernier = points.last()
+            if (surplusVolOiseauMetres <= SURPLUS_DETOUR_MIN_METRES) {
+                return points + depart
+            }
+            val decalageCote = decalageVarianteExterieur(points, dernier, depart)
+            val retour = trajetAvecSurplusVolOiseau(
+                depart = dernier,
+                arrivee = depart,
+                surplusVolOiseauMetres = surplusVolOiseauMetres,
+                variante = variante + decalageCote,
+            )
+            return points + retour.drop(1)
+        }
+
+        val prefixe = points.dropLast(1)
+        val avantDernier = prefixe.last()
+        val dernier = points.last()
+        if (surplusVolOiseauMetres <= SURPLUS_DETOUR_MIN_METRES) {
+            return points.toList()
+        }
+        val dernierTroncon = trajetAvecSurplusVolOiseau(
+            depart = avantDernier,
+            arrivee = dernier,
+            surplusVolOiseauMetres = surplusVolOiseauMetres,
+            variante = variante,
+        )
+        return prefixe + dernierTroncon.drop(1)
     }
 
     /**
@@ -283,7 +358,7 @@ object GenerateurWaypoints {
         if (distanceCibleMetres == null) return points.toList()
 
         val cible = distanceCibleMetres.coerceAtMost(DISTANCE_BOUCLE_MAX_METRES)
-        val facteur = facteurDetour.coerceIn(1.0, 3.0)
+        val facteur = facteurDetour.coerceIn(FACTEUR_DETOUR_MIN, FACTEUR_DETOUR_MAX)
         val cibleVolOiseau = cible / facteur
 
         val prefixe = points.dropLast(1)
@@ -291,20 +366,14 @@ object GenerateurWaypoints {
         val dernier = points.last()
         val longueurPrefixe = GeometrieGps.longueurTraceMetres(prefixe)
         val longueurDernier = GeometrieGps.distanceMetres(avantDernier, dernier)
-        val cibleDernierVolOiseau = cibleVolOiseau - longueurPrefixe
+        val surplusDernierVolOiseau = cibleVolOiseau - longueurPrefixe - longueurDernier
 
-        if (cibleDernierVolOiseau <= longueurDernier * RATIO_DETOUR_MIN) {
-            return points.toList()
-        }
-
-        val dernierTroncon = trajet(
-            depart = avantDernier,
-            arrivee = dernier,
-            distanceCibleMetres = cibleDernierVolOiseau * facteur,
+        return itineraireAvecSurplusDetour(
+            points = points,
+            fermerEnBoucle = false,
+            surplusVolOiseauMetres = surplusDernierVolOiseau,
             variante = variante,
-            facteurDetour = facteur,
         )
-        return prefixe + dernierTroncon.drop(1)
     }
 
     private fun boucleCercle(
@@ -315,6 +384,15 @@ object GenerateurWaypoints {
         sensHoraire: Boolean,
     ): List<PointGps> {
         val rayon = (cibleMetres / (facteurDetour * 2.0 * PI)).coerceAtLeast(80.0)
+        return boucleCercleParRayon(depart, rayon, capDegres, sensHoraire)
+    }
+
+    private fun boucleCercleParRayon(
+        depart: PointGps,
+        rayon: Double,
+        capDegres: Double,
+        sensHoraire: Boolean,
+    ): List<PointGps> {
         val centre = GeometrieGps.deplacer(depart, rayon, capDegres)
         val signe = if (sensHoraire) 1.0 else -1.0
         val p1 = GeometrieGps.deplacer(centre, rayon, (capDegres - 90.0 * signe + 360.0) % 360.0)
